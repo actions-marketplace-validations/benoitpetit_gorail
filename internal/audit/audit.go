@@ -124,8 +124,6 @@ func Run(opts Options) (*Report, error) {
 		return nil, fmt.Errorf("resolve cwd: %w", err)
 	}
 	cfg, configWarnings := loadConfig(root)
-	cfg, sanitizedWarnings := sanitizeConfig(cfg)
-	configWarnings = append(configWarnings, sanitizedWarnings...)
 	rep := &Report{CWD: root, Findings: []Finding{}, ConfigWarnings: configWarnings}
 	var all []Finding
 
@@ -340,6 +338,17 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 	return result, warns
 }
 
+// ParseProjectConfig parses .gorail/project.json contents and sanitizes
+// them, returning one warning per ignored entry. A malformed file keeps
+// the defaults so underlying findings stay visible.
+func ParseProjectConfig(data []byte) (ProjectConfig, []string) {
+	var cfg ProjectConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return ProjectConfig{}, []string{"cannot parse .gorail/project.json: " + err.Error()}
+	}
+	return sanitizeConfig(cfg)
+}
+
 func loadConfig(root string) (cfg ProjectConfig, warns []string) {
 	data, err := os.ReadFile(filepath.Join(root, ".gorail", "project.json"))
 	if err != nil {
@@ -348,12 +357,7 @@ func loadConfig(root string) (cfg ProjectConfig, warns []string) {
 		}
 		return cfg, []string{"cannot read .gorail/project.json: " + err.Error()}
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		// A malformed config must not silently disable waivers: report it and
-		// keep the defaults, so the underlying findings stay visible.
-		return ProjectConfig{}, []string{"cannot parse .gorail/project.json: " + err.Error()}
-	}
-	return cfg, nil
+	return ParseProjectConfig(data)
 }
 
 func waived(cfg ProjectConfig, f Finding) bool {

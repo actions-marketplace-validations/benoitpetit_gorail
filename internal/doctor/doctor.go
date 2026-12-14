@@ -2,7 +2,9 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -10,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/benoitpetit/gorail/internal/audit"
 )
 
 // Tool describes one optional or required binary.
@@ -69,6 +73,12 @@ func Run(cwd string) *Report {
 		}
 		if t.Found && t.Name == "go" {
 			t.Version = goOut("version")
+		} else if t.Found {
+			if version, probeErr := probeTool(t.Name); probeErr != nil {
+				r.add("TOOL_NOT_RUNNABLE", false, t.Name+" found on PATH but runnable probe failed: "+probeErr.Error())
+			} else {
+				t.Version = version
+			}
 		}
 		r.Tools = append(r.Tools, t)
 		if t.Required && !t.Found {
@@ -129,7 +139,67 @@ func (r *Report) checkProject(cwd string) {
 	}
 	if !r.Project[".gorail/project.json"] {
 		r.add("NO_GORAIL_CONFIG", false, "no .gorail/project.json; run `gorail init --apply`")
+	} else if data, err := os.ReadFile(filepath.Join(cwd, ".gorail", "project.json")); err == nil {
+		_, warns := audit.ParseProjectConfig(data)
+		for _, w := range warns {
+			r.add("INVALID_PROJECT_CONFIG", false, w)
+		}
 	}
+}
+
+// versionProbeArgs are the runnable probes for tools that reject
+// --version (verified against the real binaries): usage (-h) or -v
+// proves the binary executes; only --version probes yield a version.
+var versionProbeArgs = map[string][]string{
+	"gofmt":     {"-h"},
+	"goimports": {"-h"},
+	"gow":       {"-h"},
+	"air":       {"-v"},
+}
+
+// probeTool runs a cheap runnable probe for name. It returns the version
+// string for --version probes, "" for usage probes, and an error when the
+// binary cannot execute (broken shim, crash, timeout). Exit code 2 with
+// usage output counts as runnable: that is how goimports answers -h.
+func probeTool(name string) (string, error) {
+	args, usageProbe := versionProbeArgs[name]
+	if !usageProbe {
+		args = []string{"--version"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 && strings.Contains(strings.ToLower(buf.String()), "usage") {
+			return "", nil
+		}
+		return "", err
+	}
+	if usageProbe {
+		return "", nil
+	}
+	lines := strings.Split(buf.String(), "\n")
+	pick := ""
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if pick == "" {
+			pick = line
+		}
+		if strings.Contains(strings.ToLower(line), "version") {
+			pick = line
+			break
+		}
+	}
+	if runes := []rune(pick); len(runes) > 120 {
+		pick = string(runes[:120])
+	}
+	return pick, nil
 }
 
 func goDirective(cwd string) string {
