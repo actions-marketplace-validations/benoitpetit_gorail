@@ -138,8 +138,8 @@ func copyTo(name, dst string, force bool) Result {
 				r.Error = "refusing to replace symlinked skill directory"
 				return r
 			}
-			if err := os.RemoveAll(dst); err != nil {
-				r.Error = err.Error()
+			if rerr := os.RemoveAll(dst); rerr != nil {
+				r.Error = rerr.Error()
 				return r
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {

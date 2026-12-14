@@ -343,7 +343,7 @@ func TestGateAuditStepCancelledContext(t *testing.T) {
 	cancel()
 	s := auditStep(ctx, project(t), false, time.Second)
 	if s.Status != Fail {
-		t.Fatalf("want fail on cancelled context, got %+v", s)
+		t.Fatalf("want fail on canceled context, got %+v", s)
 	}
 	if !strings.Contains(s.Output, "timed out") {
 		t.Fatalf("want timed out output, got %q", s.Output)

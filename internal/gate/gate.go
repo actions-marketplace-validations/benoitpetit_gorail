@@ -278,7 +278,7 @@ func auditStep(ctx context.Context, cwd string, strict bool, timeout time.Durati
 		s.DurationMS = time.Since(start).Milliseconds()
 		return s
 	}
-	r, err := audit.Run(audit.Options{CWD: cwd, Strict: strict, Ctx: ctx})
+	r, err := audit.Run(audit.Options{CWD: cwd, Strict: strict, Ctx: ctx}) //nolint:contextcheck // ctx passed via Options.Ctx by design
 	s.DurationMS = time.Since(start).Milliseconds()
 	switch {
 	case err != nil:

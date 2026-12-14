@@ -113,7 +113,7 @@ func TestTypedModeCancelledContext(t *testing.T) {
 	cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := Run(Options{CWD: dir, Typed: true, Ctx: ctx})
+		_, err := Run(Options{CWD: dir, Typed: true, Ctx: ctx}) //nolint:contextcheck // ctx passed via Options.Ctx by design
 		done <- err
 	}()
 	select {
@@ -122,7 +122,7 @@ func TestTypedModeCancelledContext(t *testing.T) {
 			t.Fatalf("want context canceled error, got %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("audit did not return promptly on cancelled context")
+		t.Fatal("audit did not return promptly on canceled context")
 	}
 }
 

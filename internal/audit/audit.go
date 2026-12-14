@@ -74,7 +74,7 @@ type Options struct {
 	Style   bool            // enable style-only rules such as ANY_DENSITY
 	Typed   bool            // add type-aware checks (loads packages)
 	Exclude []string        // slash-separated path prefixes (relative to CWD) to skip
-	Ctx     context.Context // optional cancellation/deadline; nil means Background
+	Ctx     context.Context //nolint:containedctx // per-call config consumed synchronously by Run; nil means Background
 }
 
 // RuleDoc describes a rule for --list-rules.
@@ -401,8 +401,7 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 // ParseProjectConfig parses .gorail/project.json contents and sanitizes
 // them, returning one warning per ignored entry. A malformed file keeps
 // the defaults so underlying findings stay visible.
-func ParseProjectConfig(data []byte) (ProjectConfig, []string) {
-	var cfg ProjectConfig
+func ParseProjectConfig(data []byte) (cfg ProjectConfig, warns []string) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return ProjectConfig{}, []string{"cannot parse .gorail/project.json: " + err.Error()}
 	}

@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"os"
@@ -49,7 +50,7 @@ func TestGeneratedCIPinsMatchRepoCI(t *testing.T) {
 		if a == nil || r == nil {
 			t.Fatalf("%s pin not found (asset %v, repo %v)", name, a != nil, r != nil)
 		}
-		if string(a[1]) != string(r[1]) {
+		if !bytes.Equal(a[1], r[1]) {
 			t.Errorf("%s pin drift: generated asset v%s != repo CI v%s", name, a[1], r[1])
 		}
 	}

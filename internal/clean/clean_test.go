@@ -64,17 +64,17 @@ func TestCleanModcacheThresholdIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(2 << 20); err != nil { // sparse: DirSize sees the size
+	if err = f.Truncate(2 << 20); err != nil { // sparse: DirSize sees the size
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
+	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	script := "#!/bin/sh\necho \"$@\" >> " + log + "\n" +
 		"if [ \"$1\" = env ] && [ \"$2\" = GOCACHE ]; then echo " + cacheDir + "; fi\n" +
 		"if [ \"$1\" = env ] && [ \"$2\" = GOMODCACHE ]; then echo " + modCacheDir + "; fi\n" +
 		"exit 0\n"
-	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o755); err != nil {
+	if err = os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
