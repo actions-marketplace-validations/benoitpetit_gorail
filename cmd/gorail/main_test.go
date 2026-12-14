@@ -349,6 +349,14 @@ func TestCleanTextSkipped(t *testing.T) {
 	if !strings.Contains(out.String(), "skipped: GOCACHE below threshold") {
 		t.Fatalf("text output must explain the skip:\n%s", out.String())
 	}
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"clean", "--min-mb", "1024"}, &out, &errb); code != 0 {
+		t.Fatalf("dry-run code %d (%s)", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "would skip: GOCACHE below threshold") {
+		t.Fatalf("dry-run must use would-skip wording:\n%s", out.String())
+	}
 }
 
 func TestAuditTypedFailureText(t *testing.T) {

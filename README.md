@@ -116,11 +116,11 @@ Executables installed with `go install` must be available on `PATH` (usually
 
 ## Audit rules
 
-Twenty-five rules, grouped by what they protect:
+Twenty-six rules, grouped by what they protect:
 
 - **Correctness:** `PROD_PANIC`, `MUTEX_COPY`, `DEFER_IN_LOOP`, `EXIT_IN_LIB`
 - **Security:** `TLS_INSECURE`
-- **Errors:** `BLANK_ERROR_DROP`, `ERRORF_NO_WRAP`, `ERROR_NEW_SPRINTF`
+- **Errors:** `BLANK_ERROR_DROP`, `ERRORF_NO_WRAP`, `ERROR_NEW_SPRINTF`, `TYPED_LOAD`
 - **Concurrency and lifecycle:** `GOROUTINE_NO_STOP`, `GO_IN_LOOP`, `WG_ADD_IN_GOROUTINE`, `LOOPVAR_CAPTURE`
 - **Resources and I/O:** `DEFER_CLOSE_UNCHECKED`, `SCANNER_ERR_UNCHECKED`, `READALL_BODY`, `HTTP_NO_TIMEOUT`, `TIME_AFTER_IN_LOOP`, `TIME_TICK`
 - **Context:** `CTX_BACKGROUND`, `CTX_NOT_FIRST`
@@ -132,7 +132,8 @@ negations and nested paths are not interpreted) are exempt. `ANY_DENSITY` runs o
 reported as a blocking `PARSE_ERROR`. Auditing a tree with no scannable Go
 files is an error (exit 2), not a clean score. When `--typed` cannot load packages, the
 AST findings are still reported and the failure appears as `typed_error`
-(JSON field / text line), blocking like an error. The AST pass resolves
+(JSON field / text line), blocking like an error and deducting 8 points
+from the score. The AST pass resolves
 aliased imports (`s "sync"`) through the file's import list; a local variable
 shadowing a package name remains a documented limitation of the zero-compile
 pass. In plain AST mode, `x, _ :=` is checked

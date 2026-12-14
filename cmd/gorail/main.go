@@ -324,8 +324,12 @@ func cmdClean(w io.Writer, o clean.Options, asJSON bool) (int, error) {
 	for _, c := range rep.Commands {
 		pl(w, c)
 	}
+	skipLabel := "skipped: "
+	if !rep.Applied {
+		skipLabel = "would skip: "
+	}
 	for _, s := range rep.Skipped {
-		pl(w, "skipped: "+s)
+		pl(w, skipLabel+s)
 	}
 	if rep.Applied {
 		pf(w, "freed %.1f MiB\n", float64(rep.Freed)/1048576)
