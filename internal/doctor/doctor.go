@@ -21,6 +21,7 @@ type Tool struct {
 	Name        string `json:"name"`
 	Required    bool   `json:"required"`
 	Found       bool   `json:"found"`
+	Runnable    bool   `json:"runnable"`
 	Version     string `json:"version,omitempty"`
 	Purpose     string `json:"purpose"`
 	InstallHint string `json:"install_hint,omitempty"`
@@ -68,17 +69,23 @@ func Run(cwd string) *Report {
 	for _, t := range toolList {
 		_, lookErr := exec.LookPath(t.Name)
 		t.Found = lookErr == nil
-		if t.Found {
-			t.InstallHint = ""
-		}
 		if t.Found && t.Name == "go" {
-			t.Version = goOut("version")
+			if v, err := goVersion(); err != nil {
+				r.add("TOOL_NOT_RUNNABLE", false, "go found on PATH but runnable probe failed: "+err.Error())
+			} else {
+				t.Version = v
+				t.Runnable = true
+			}
 		} else if t.Found {
 			if version, probeErr := probeTool(t.Name); probeErr != nil {
 				r.add("TOOL_NOT_RUNNABLE", false, t.Name+" found on PATH but runnable probe failed: "+probeErr.Error())
 			} else {
 				t.Version = version
+				t.Runnable = true
 			}
+		}
+		if t.Runnable {
+			t.InstallHint = ""
 		}
 		r.Tools = append(r.Tools, t)
 		if t.Required && !t.Found {
@@ -116,6 +123,7 @@ func (r *Report) add(code string, blocking bool, msg string) {
 }
 
 func (r *Report) checkProject(cwd string) {
+	r.checkGorailConfig(cwd)
 	if !r.Project["go.mod"] {
 		r.add("NO_GO_MOD", false, "no go.mod in "+cwd+"; run `gorail new` or `go mod init`")
 		return
@@ -137,13 +145,24 @@ func (r *Report) checkProject(cwd string) {
 	if !r.Project[".golangci.yml"] {
 		r.add("NO_GOLANGCI_CONFIG", false, "no .golangci.yml; run `gorail init --apply`")
 	}
+}
+
+// checkGorailConfig validates .gorail/project.json independently of the
+// go.mod checks: a workspace root has no go.mod but its config still
+// matters, and read failures must be reported, not dropped.
+func (r *Report) checkGorailConfig(cwd string) {
 	if !r.Project[".gorail/project.json"] {
 		r.add("NO_GORAIL_CONFIG", false, "no .gorail/project.json; run `gorail init --apply`")
-	} else if data, err := os.ReadFile(filepath.Join(cwd, ".gorail", "project.json")); err == nil {
-		_, warns := audit.ParseProjectConfig(data)
-		for _, w := range warns {
-			r.add("INVALID_PROJECT_CONFIG", false, w)
-		}
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, ".gorail", "project.json"))
+	if err != nil {
+		r.add("INVALID_PROJECT_CONFIG", false, "cannot read .gorail/project.json: "+err.Error())
+		return
+	}
+	_, warns := audit.ParseProjectConfig(data)
+	for _, w := range warns {
+		r.add("INVALID_PROJECT_CONFIG", false, w)
 	}
 }
 
@@ -243,8 +262,22 @@ func parts(v string) []int {
 	return out
 }
 
+// goVersion runs `go version` with a short bound so a hanging shim
+// cannot hang doctor.
+func goVersion() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", "version").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func goOut(args ...string) string {
-	out, err := exec.CommandContext(context.Background(), "go", args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", args...).Output()
 	if err != nil {
 		return ""
 	}

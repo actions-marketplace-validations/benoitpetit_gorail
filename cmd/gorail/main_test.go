@@ -291,7 +291,7 @@ func TestDoctorInstallHintText(t *testing.T) {
 	var out bytes.Buffer
 	writeDoctorText(&out, &doctor.Report{Tools: []doctor.Tool{
 		{Name: "gotestsum", Purpose: "readable test output", InstallHint: "go install gotest.tools/gotestsum@latest"},
-		{Name: "staticcheck", Found: true, Purpose: "extra static analysis", InstallHint: "must not be shown"},
+		{Name: "staticcheck", Found: true, Runnable: true, Purpose: "extra static analysis", InstallHint: "must not be shown"},
 		{Name: "unknown", Purpose: "no known installation"},
 	}})
 	text := out.String()
@@ -306,6 +306,27 @@ func TestDoctorInstallHintText(t *testing.T) {
 	}
 }
 
+func TestDoctorTextBrokenTool(t *testing.T) {
+	var out bytes.Buffer
+	writeDoctorText(&out, &doctor.Report{Tools: []doctor.Tool{
+		{Name: "go", Found: true, Runnable: false, Purpose: "compiler and toolchain"},
+		{Name: "gofmt", Found: true, Runnable: true, Purpose: "formatting gate"},
+	}})
+	text := out.String()
+	if !strings.Contains(text, "broken  go") {
+		t.Fatalf("broken go must render with broken marker:\n%s", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == "go" && fields[0] != "broken" {
+			t.Fatalf("go line must carry the broken marker, got %q", line)
+		}
+	}
+	if !strings.Contains(text, "ok      gofmt") {
+		t.Fatalf("runnable gofmt must render ok:\n%s", text)
+	}
+}
+
 func TestCleanText(t *testing.T) {
 	t.Setenv("GOCACHE", t.TempDir())
 	t.Setenv("GOMODCACHE", t.TempDir())
@@ -315,6 +336,18 @@ func TestCleanText(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "GOCACHE") || !strings.Contains(out.String(), "go clean -cache -testcache") {
 		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestCleanTextSkipped(t *testing.T) {
+	t.Setenv("GOCACHE", t.TempDir())
+	t.Setenv("GOMODCACHE", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := run([]string{"clean", "--apply", "--min-mb", "1024"}, &out, &errb); code != 0 {
+		t.Fatalf("code %d (%s)", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "skipped: GOCACHE below threshold") {
+		t.Fatalf("text output must explain the skip:\n%s", out.String())
 	}
 }
 

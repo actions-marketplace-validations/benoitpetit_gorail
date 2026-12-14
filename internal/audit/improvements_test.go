@@ -602,7 +602,10 @@ func TestSARIFTypedError(t *testing.T) {
 	if !ok || len(runs) != 1 {
 		t.Fatalf("want one run, got %v", doc["runs"])
 	}
-	runMap := runs[0].(map[string]any)
+	runMap, ok := runs[0].(map[string]any)
+	if !ok {
+		t.Fatalf("run is not an object: %v", runs[0])
+	}
 	results, _ := runMap["results"].([]any)
 	foundResult := false
 	for _, raw := range results {

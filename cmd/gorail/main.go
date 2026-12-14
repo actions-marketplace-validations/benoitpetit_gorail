@@ -265,13 +265,15 @@ func writeDoctorText(w io.Writer, rep *doctor.Report) {
 		mark := "ok     "
 		if !t.Found {
 			mark = "missing"
+		} else if !t.Runnable {
+			mark = "broken "
 		}
 		pf(w, "%s %-14s %s", mark, t.Name, t.Purpose)
 		if t.Version != "" {
 			pf(w, " %s", t.Version)
 		}
 		pl(w, "")
-		if !t.Found && t.InstallHint != "" {
+		if !t.Runnable && t.InstallHint != "" {
 			pf(w, "        install: %s\n", t.InstallHint)
 		}
 	}
@@ -321,6 +323,9 @@ func cmdClean(w io.Writer, o clean.Options, asJSON bool) (int, error) {
 	}
 	for _, c := range rep.Commands {
 		pl(w, c)
+	}
+	for _, s := range rep.Skipped {
+		pl(w, "skipped: "+s)
 	}
 	if rep.Applied {
 		pf(w, "freed %.1f MiB\n", float64(rep.Freed)/1048576)
