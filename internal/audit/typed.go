@@ -75,6 +75,9 @@ func typedFindings(ctx context.Context, root string, exclude []string) ([]Findin
 			if p.DepOnly {
 				continue
 			}
+			if rel, relErr := filepath.Rel(root, p.Dir); relErr == nil && excluded(exclude, filepath.ToSlash(rel)) {
+				continue
+			}
 			key := p.Dir + "\x00" + p.ImportPath
 			if !seenRoots[key] {
 				seenRoots[key] = true
