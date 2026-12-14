@@ -132,6 +132,21 @@ func copyTo(name, dst string, force bool) Result {
 			return r
 		}
 	}
+	if force {
+		if fi, err := os.Lstat(dst); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				r.Error = "refusing to replace symlinked skill directory"
+				return r
+			}
+			if err := os.RemoveAll(dst); err != nil {
+				r.Error = err.Error()
+				return r
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			r.Error = err.Error()
+			return r
+		}
+	}
 	err := fs.WalkDir(skills.FS, skills.Root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
