@@ -346,6 +346,24 @@ func TestAuditEmptyDirExit2(t *testing.T) {
 	}
 }
 
+func TestVersionFlag(t *testing.T) {
+	old := version
+	version = "1.2.3"
+	defer func() { version = old }()
+	var out, errb bytes.Buffer
+	code := run([]string{"--version"}, &out, &errb)
+	if code != 0 || out.String() != "gorail 1.2.3\n" {
+		t.Fatalf("want exit 0 and %q, got code=%d out=%q err=%q", "gorail 1.2.3\n", code, out.String(), errb.String())
+	}
+	for _, arg := range []string{"-version", "version"} {
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{arg}, &out, &errb); code != 0 || out.String() != "gorail 1.2.3\n" {
+			t.Fatalf("%s: want exit 0 and version line, got code=%d out=%q", arg, code, out.String())
+		}
+	}
+}
+
 func TestUnknownFlag(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--bogus"}, &out, &errb); code != 2 {

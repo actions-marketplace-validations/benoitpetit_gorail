@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -40,11 +41,30 @@ Commands:
 Common flags: --json  --cwd DIR.  Exit codes: 0 clean, 2 blocking issue.
 `
 
+// version is stamped at release time with -X main.version=<tag-without-v>.
+var version = "dev"
+
+// resolvedVersion reports the ldflags-stamped version, else the module
+// version recorded in build info (go install module@version), else dev.
+func resolvedVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		pr(stdout, usage)
+		return 0
+	}
+	if args[0] == "--version" || args[0] == "-version" || args[0] == "version" {
+		pf(stdout, "gorail %s\n", resolvedVersion())
 		return 0
 	}
 	cmd, rest := args[0], args[1:]

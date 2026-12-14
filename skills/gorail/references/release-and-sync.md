@@ -2,7 +2,9 @@
 
 Use when cutting a gorail release, or when a behavior change must be reflected
 in the embedded skill, references, README and generated CI template. The tag is
-the version: gorail has no version constant in the CLI.
+the version: release builds stamp it into `main.version`
+(`-X main.version=<tag-without-v>`) and `gorail --version` prints it; local
+builds fall back to the module version in build info, then `dev`.
 
 ## Preflight
 
