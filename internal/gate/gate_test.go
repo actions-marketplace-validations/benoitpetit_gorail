@@ -28,6 +28,11 @@ func project(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A module with no Go files now fails audit (no scannable files);
+	// gate fixtures must be real modules.
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
@@ -193,6 +198,9 @@ func writeWorkspace(t *testing.T, modules ...string) string {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/"+m+"\n\ngo 1.23\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package "+m+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

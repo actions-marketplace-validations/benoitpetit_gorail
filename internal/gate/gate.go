@@ -294,7 +294,7 @@ func auditStep(ctx context.Context, cwd string, strict bool, timeout time.Durati
 	default:
 		s.Status = Pass
 	}
-	if len(r.ConfigWarnings) > 0 {
+	if err == nil && len(r.ConfigWarnings) > 0 {
 		s.Output = strings.Join(r.ConfigWarnings, "\n") + "\n" + s.Output
 	}
 	return s
