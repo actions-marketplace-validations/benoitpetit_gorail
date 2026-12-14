@@ -83,6 +83,7 @@ func TestSubcommandHelpExitsSuccessfully(t *testing.T) {
 
 func TestAuditJSON(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, dir, "x.go", "package x\n")
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--cwd", dir, "--json"}, &out, &errb); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
@@ -108,6 +109,7 @@ func writeFile(t *testing.T, dir, name, body string) {
 
 func TestAuditFormats(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, dir, "x.go", "package x\n")
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--cwd", dir, "--format", "sarif"}, &out, &errb); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
@@ -331,6 +333,16 @@ func TestAuditTypedFailureText(t *testing.T) {
 	text := out.String()
 	if !strings.Contains(text, "PROD_PANIC") || !strings.Contains(text, "typed_error:") || !strings.Contains(text, "undefinedThing") {
 		t.Fatalf("want AST finding and typed_error in text output:\n%s", text)
+	}
+}
+
+func TestAuditEmptyDirExit2(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"audit", "--cwd", t.TempDir()}, &out, &errb); code != 2 {
+		t.Fatalf("want exit 2 on empty dir, got %d (%s)", code, out.String())
+	}
+	if !strings.Contains(errb.String(), "no scannable Go files") {
+		t.Fatalf("want no-scannable-files error on stderr, got %q", errb.String())
 	}
 }
 

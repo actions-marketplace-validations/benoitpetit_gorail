@@ -177,6 +177,9 @@ func Run(opts Options) (*Report, error) {
 		return nil, fmt.Errorf("walk %s: %w", root, walkErr)
 	}
 	all = append(all, auditGoMods(root, mods)...)
+	if rep.Files == 0 && !hasRule(all, "PARSE_ERROR") {
+		return nil, fmt.Errorf("no scannable Go files found under %s (check --cwd)", root)
+	}
 	if opts.Typed {
 		typed, typedErr := typedFindings(ctx, root, opts.Exclude)
 		if typedErr != nil {
@@ -276,6 +279,16 @@ func minorFor(dir string, mods []moduleInfo) int {
 		}
 	}
 	return minor
+}
+
+// hasRule reports whether any finding carries the given rule ID.
+func hasRule(findings []Finding, rule string) bool {
+	for _, f := range findings {
+		if f.Rule == rule {
+			return true
+		}
+	}
+	return false
 }
 
 // excluded reports whether rel (a slash path) is at or below any exclude prefix.

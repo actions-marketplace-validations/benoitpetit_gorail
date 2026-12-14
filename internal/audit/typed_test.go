@@ -94,13 +94,14 @@ func TestTypedModeWorkspace(t *testing.T) {
 func TestTypedModeExclude(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nfunc clean() {}\n")
 	write(t, dir, "sub/x.go", "package sub\n\nimport \"sync\"\n\ntype S struct{ mu sync.Mutex }\n\nfunc F(s S) {}\n")
 	rep := mustRun(t, Options{CWD: dir, Typed: true, Exclude: []string{"sub/"}})
 	if len(rep.Findings) != 0 {
 		t.Fatalf("want no findings under excluded sub/, got %+v", rep.Findings)
 	}
-	if rep.Files != 0 {
-		t.Fatalf("want 0 files scanned, got %d", rep.Files)
+	if rep.Files != 1 {
+		t.Fatalf("want only the root file scanned, got %d files", rep.Files)
 	}
 }
 

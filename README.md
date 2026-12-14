@@ -126,7 +126,8 @@ Twenty-five rules, grouped by what they protect:
 `_test.go` files, generated files, `vendor/`, `testdata/` and directories whose
 name is listed plainly in `.gitignore` are exempt (wildcards and nested paths
 are not interpreted). `ANY_DENSITY` runs only with `--style`. A parse error is
-reported as a blocking `PARSE_ERROR`. When `--typed` cannot load packages, the
+reported as a blocking `PARSE_ERROR`. Auditing a tree with no scannable Go
+files is an error (exit 2), not a clean score. When `--typed` cannot load packages, the
 AST findings are still reported and the failure appears as `typed_error`
 (JSON field / text line), blocking like an error. The AST pass resolves
 aliased imports (`s "sync"`) through the file's import list; a local variable
