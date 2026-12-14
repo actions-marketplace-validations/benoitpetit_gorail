@@ -224,7 +224,11 @@ func Run(opts Options) (*Report, error) {
 		}
 		return a.Line < b.Line
 	})
-	rep.Score = max(0, 100-rep.Errors*8-rep.Warnings*2)
+	score := 100 - rep.Errors*8 - rep.Warnings*2
+	if rep.TypedError != "" {
+		score -= 8 // a typed load failure deducts like one error
+	}
+	rep.Score = max(0, score)
 	rep.Blocking = rep.Errors > 0 || rep.TypedError != "" || (opts.Strict && rep.Warnings > 0)
 	return rep, nil
 }

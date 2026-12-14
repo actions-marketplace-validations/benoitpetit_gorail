@@ -175,6 +175,40 @@ func TestTypedNamedGoroutineNoBodyDecl(t *testing.T) {
 	}
 }
 
+func TestTypedNamedGoroutineAliasedExitExempt(t *testing.T) {
+	// o "os" alias: the worker exits via o.Exit(1), which the AST pass
+	// now resolves; typed named-goroutine detection must resolve it too.
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport o \"os\"\n\nfunc worker() {\n\tfor {\n\t\to.Exit(1)\n\t}\n}\n\nfunc F() { go worker() }\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if got := rules(rep)["GOROUTINE_NO_STOP"]; got != 0 {
+		t.Fatalf("want 0 GOROUTINE_NO_STOP for aliased os.Exit worker, got %d (%+v)", got, rep.Findings)
+	}
+	if got := rules(rep)["EXIT_IN_LIB"]; got != 1 {
+		t.Fatalf("want EXIT_IN_LIB=1 from AST alias resolution, got %d", got)
+	}
+}
+
+func TestTypedScoreDeductsLoadFailure(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nvar _ = undefinedThing\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if rep.TypedError == "" {
+		t.Fatalf("want TypedError, got %+v", rep)
+	}
+	if len(rep.Findings) != 0 {
+		t.Fatalf("want AST-clean fixture, got %+v", rep.Findings)
+	}
+	if rep.Score != 92 {
+		t.Fatalf("want score 92 (one error deducted for typed load failure), got %d", rep.Score)
+	}
+	if !rep.Blocking {
+		t.Fatal("want Blocking=true")
+	}
+}
+
 func TestTypedModeReportsLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.24\n")

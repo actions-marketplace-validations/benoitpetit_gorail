@@ -142,19 +142,25 @@ func typedPackageFindings(p listedPackage, exports map[string]string, root strin
 
 	// Resolve package-level function declarations so `go worker()`
 	// (named goroutine) can be checked like `go func() { ... }()`.
-	decls := map[*types.Func]*ast.FuncDecl{}
+	// Imports travel with the declaration: exit detection inside the
+	// worker body (os.Exit) must resolve aliases from its own file.
+	type namedDecl struct {
+		decl    *ast.FuncDecl
+		imports map[string]string
+	}
+	decls := map[*types.Func]namedDecl{}
 	for _, file := range files {
+		imports := importBases(file)
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok {
 				continue
 			}
 			if fn, ok := info.Defs[fd.Name].(*types.Func); ok {
-				decls[fn] = fd
+				decls[fn] = namedDecl{decl: fd, imports: imports}
 			}
 		}
 	}
-	v := &visitor{}
 
 	for _, file := range files {
 		filename := fset.Position(file.Pos()).Filename
@@ -182,11 +188,12 @@ func typedPackageFindings(p listedPackage, exports map[string]string, root strin
 				if !ok {
 					break
 				}
-				decl, ok := decls[fn]
+				named, ok := decls[fn]
 				if !ok {
 					break // cross-package or method value: documented skip
 				}
-				if v.hasInfiniteLoopWithoutExit(decl.Body) {
+				v := &visitor{imports: named.imports}
+				if v.hasInfiniteLoopWithoutExit(named.decl.Body) {
 					out = append(out, Finding{
 						Rule: "GOROUTINE_NO_STOP", Severity: SevError, File: rel,
 						Line:    fset.Position(x.Pos()).Line,
