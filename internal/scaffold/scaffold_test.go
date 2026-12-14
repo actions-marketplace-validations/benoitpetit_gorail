@@ -5,9 +5,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestScaffoldFileOrderDeterministic(t *testing.T) {
+	dir := t.TempDir()
+	rep, err := Run(Options{Kind: "lib", Name: "demo", Parent: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"README.md", "demo.go", "demo_test.go", "go.mod",
+		".golangci.yml", "justfile", ".gitignore", ".github/workflows/ci.yml", ".gorail/project.json"}
+	if !slices.Equal(rep.Files, want) {
+		t.Fatalf("want %v\ngot  %v", want, rep.Files)
+	}
+}
 
 func TestKindsCreateExpectedTrees(t *testing.T) {
 	for _, kind := range Kinds {

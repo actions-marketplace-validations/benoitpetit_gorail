@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/benoitpetit/gorail/internal/initcmd"
@@ -71,12 +72,17 @@ func Run(o Options) (*Report, error) {
 
 	files := blueprint(o.Kind)
 	rep := &Report{Kind: o.Kind, Name: o.Name, Module: mod, Dir: dir}
-	for rel, body := range files {
-		rel = v.Replace(rel)
-		if err := initcmd.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), []byte(v.Replace(body))); err != nil {
+	type blueprintFile struct{ rel, body string }
+	blueprintFiles := make([]blueprintFile, 0, len(files))
+	for key, body := range files {
+		blueprintFiles = append(blueprintFiles, blueprintFile{v.Replace(key), v.Replace(body)})
+	}
+	slices.SortFunc(blueprintFiles, func(a, b blueprintFile) int { return strings.Compare(a.rel, b.rel) })
+	for _, f := range blueprintFiles {
+		if err := initcmd.WriteFile(filepath.Join(dir, filepath.FromSlash(f.rel)), []byte(f.body)); err != nil {
 			return nil, err
 		}
-		rep.Files = append(rep.Files, rel)
+		rep.Files = append(rep.Files, f.rel)
 	}
 	for _, a := range []struct{ src, dst string }{
 		{"assets/golangci.yml", ".golangci.yml"},
