@@ -135,7 +135,7 @@ func Run(opts Options) (*Report, error) {
 	rep := &Report{CWD: root, Findings: []Finding{}, ConfigWarnings: configWarnings}
 	var all []Finding
 
-	ignored := gitignoredDirs(root)
+	ignored := gitignorePatterns(root)
 	mods := collectModules(root, opts.Exclude, ignored)
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if cerr := ctx.Err(); cerr != nil {
@@ -153,7 +153,7 @@ func Run(opts Options) (*Report, error) {
 				relDir = path
 			}
 			relDir = filepath.ToSlash(relDir)
-			if skipDirs[d.Name()] || ignored[d.Name()] || excluded(opts.Exclude, relDir) {
+			if skipDirs[d.Name()] || gitignoredDir(ignored, relDir) || excluded(opts.Exclude, relDir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -236,7 +236,7 @@ type moduleInfo struct {
 
 // collectModules finds every go.mod (root included) so each file is judged
 // against its own module's Go version.
-func collectModules(root string, exclude []string, ignored map[string]bool) []moduleInfo {
+func collectModules(root string, exclude []string, ignored []ignorePattern) []moduleInfo {
 	var mods []moduleInfo
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -250,7 +250,7 @@ func collectModules(root string, exclude []string, ignored map[string]bool) []mo
 			if relErr != nil {
 				rel = path
 			}
-			if skipDirs[d.Name()] || ignored[d.Name()] || excluded(exclude, filepath.ToSlash(rel)) {
+			if skipDirs[d.Name()] || gitignoredDir(ignored, filepath.ToSlash(rel)) || excluded(exclude, filepath.ToSlash(rel)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -302,26 +302,62 @@ func excluded(prefixes []string, rel string) bool {
 	return false
 }
 
-// gitignoredDirs returns plain directory names ("build/", "tmp") from the root
-// .gitignore; patterns with wildcards or slashes in the middle are ignored.
-func gitignoredDirs(root string) map[string]bool {
-	m := map[string]bool{}
+// ignorePattern is one directory pattern from the root .gitignore.
+// Anchored patterns (leading "/") match only at the root; others match
+// a path segment at any depth. Wildcard and negation patterns are not
+// interpreted (documented limitation).
+type ignorePattern struct {
+	pattern  string
+	anchored bool
+}
+
+// gitignorePatterns reads the root .gitignore into directory patterns.
+func gitignorePatterns(root string) []ignorePattern {
 	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
-		return m
+		return nil
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	return parseGitignore(string(data))
+}
+
+func parseGitignore(content string) []ignorePattern {
+	var out []ignorePattern
+	for _, line := range strings.Split(content, "\n") {
 		l := strings.TrimSpace(line)
 		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "!") {
 			continue
 		}
+		anchored := strings.HasPrefix(l, "/")
 		l = strings.Trim(l, "/")
-		if l == "" || strings.ContainsAny(l, "*?[/.") {
+		if l == "" || strings.ContainsAny(l, "*?[") {
 			continue
 		}
-		m[l] = true
+		out = append(out, ignorePattern{pattern: l, anchored: anchored})
 	}
-	return m
+	return out
+}
+
+// gitignoredDir reports whether the root-relative slash path relSlash
+// (a directory) is matched by any pattern.
+func gitignoredDir(patterns []ignorePattern, relSlash string) bool {
+	if relSlash == "" || relSlash == "." {
+		return false
+	}
+	segments := strings.Split(relSlash, "/")
+	for _, p := range patterns {
+		if p.anchored {
+			if relSlash == p.pattern || strings.HasPrefix(relSlash, p.pattern+"/") {
+				return true
+			}
+			continue
+		}
+		for _, seg := range segments {
+			if seg == p.pattern {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // protectedRules cannot be silenced from project.json: waiving or

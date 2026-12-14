@@ -34,7 +34,7 @@ type listedPackage struct {
 // the export data of every dependency, then go/types checks the target
 // packages against it.
 func typedFindings(ctx context.Context, root string, exclude []string) ([]Finding, error) {
-	mods := collectModules(root, exclude, gitignoredDirs(root))
+	mods := collectModules(root, exclude, gitignorePatterns(root))
 	if len(mods) == 0 {
 		return nil, fmt.Errorf("typed load: no go.mod found under %s", root)
 	}

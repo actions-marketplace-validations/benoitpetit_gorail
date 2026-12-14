@@ -123,9 +123,9 @@ Twenty-five rules, grouped by what they protect:
 - **Context:** `CTX_BACKGROUND`, `CTX_NOT_FIRST`
 - **Hygiene:** `INIT_SIDE_EFFECT`, `PRINT_IN_LIB`, `ANY_DENSITY`, `NOLINT_NO_REASON`, `REPLACE_DIRECTIVE`
 
-`_test.go` files, generated files, `vendor/`, `testdata/` and directories whose
-name is listed plainly in `.gitignore` are exempt (wildcards and nested paths
-are not interpreted). `ANY_DENSITY` runs only with `--style`. A parse error is
+`_test.go` files, generated files, `vendor/`, `testdata/` and directories
+matched by the root `.gitignore` (plain or `/`-anchored names; wildcards,
+negations and nested paths are not interpreted) are exempt. `ANY_DENSITY` runs only with `--style`. A parse error is
 reported as a blocking `PARSE_ERROR`. Auditing a tree with no scannable Go
 files is an error (exit 2), not a clean score. When `--typed` cannot load packages, the
 AST findings are still reported and the failure appears as `typed_error`

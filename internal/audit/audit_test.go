@@ -74,6 +74,25 @@ func TestWaiverAndStrict(t *testing.T) {
 	}
 }
 
+func TestGitignoreDottedAndAnchoredDirs(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, ".gitignore", "gen.v1/\n/build\n")
+	write(t, dir, "gen.v1/x.go", "package g\nfunc F() { panic(\"x\") }\n")
+	write(t, dir, "build/x.go", "package b\nfunc F() { panic(\"x\") }\n")
+	// Anchored /build must NOT skip this nested build directory.
+	write(t, dir, "sub/build/x.go", "package b\nfunc F() { panic(\"x\") }\n")
+	rep := mustRun(t, Options{CWD: dir})
+	if got := rules(rep)["PROD_PANIC"]; got != 1 {
+		t.Fatalf("want only sub/build panic (got %d): %+v", got, rep.Findings)
+	}
+	for _, f := range rep.Findings {
+		if f.Rule == "PROD_PANIC" && f.File != "sub/build/x.go" {
+			t.Fatalf("want the surviving panic in sub/build/x.go, got %q", f.File)
+		}
+	}
+}
+
 func TestExcludeAndGitignore(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, ".gitignore", "scratch/\n")
