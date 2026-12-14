@@ -103,7 +103,30 @@ func TestTypedModeReportsLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.24\n")
 	write(t, dir, "broken.go", "package lib\n\nfunc {\n")
-	if _, err := Run(Options{CWD: dir, Typed: true}); err == nil {
-		t.Fatal("a broken package must be reported in typed mode")
+	rep, err := Run(Options{CWD: dir, Typed: true})
+	if err != nil {
+		t.Fatalf("typed load failure must degrade to TypedError, not abort Run: %v", err)
+	}
+	if rep.TypedError == "" {
+		t.Fatal("want TypedError set for a broken package in typed mode")
+	}
+	if !rep.Blocking {
+		t.Fatal("want Blocking=true when TypedError is set")
+	}
+}
+
+func TestTypedModeLoadFailureKeepsASTFindings(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nfunc F() { panic(\"x\") }\n\nvar _ = undefinedThing\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if rep.TypedError == "" {
+		t.Fatalf("want TypedError set, got %+v", rep)
+	}
+	if got := rules(rep)["PROD_PANIC"]; got != 1 {
+		t.Fatalf("want AST PROD_PANIC preserved, got %d (%+v)", got, rep.Findings)
+	}
+	if !rep.Blocking {
+		t.Fatal("want Blocking=true when TypedError is set")
 	}
 }

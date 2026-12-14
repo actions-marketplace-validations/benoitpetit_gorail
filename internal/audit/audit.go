@@ -59,8 +59,11 @@ type Report struct {
 	Blocking bool   `json:"blocking"`
 	// ConfigWarnings lists project.json entries that were ignored (missing
 	// reason, protected rule, malformed file). They never silence a finding.
-	ConfigWarnings []string  `json:"config_warnings,omitempty"`
-	Findings       []Finding `json:"findings"`
+	ConfigWarnings []string `json:"config_warnings,omitempty"`
+	// TypedError reports a typed-pass load failure. AST findings are still
+	// complete; the failure blocks like an error finding.
+	TypedError string    `json:"typed_error,omitempty"`
+	Findings   []Finding `json:"findings"`
 }
 
 // Options control a run.
@@ -106,6 +109,7 @@ var Rules = []RuleDoc{
 	{"NOLINT_NO_REASON", SevWarn, "//nolint without an explanation"},
 	{"LOOPVAR_CAPTURE", SevWarn, "closure captures loop variable and go.mod go < 1.22"},
 	{"REPLACE_DIRECTIVE", SevWarn, "replace directive in go.mod"},
+	{"TYPED_LOAD", SevError, "typed pass could not load packages (see typed_error); AST findings are unaffected"},
 }
 
 var skipDirs = map[string]bool{
@@ -166,7 +170,7 @@ func Run(opts Options) (*Report, error) {
 	if opts.Typed {
 		typed, typedErr := typedFindings(context.Background(), root, opts.Exclude)
 		if typedErr != nil {
-			return nil, typedErr
+			rep.TypedError = typedErr.Error()
 		}
 		seen := make(map[string]bool, len(all))
 		for _, f := range all {
@@ -208,7 +212,7 @@ func Run(opts Options) (*Report, error) {
 		return a.Line < b.Line
 	})
 	rep.Score = max(0, 100-rep.Errors*8-rep.Warnings*2)
-	rep.Blocking = rep.Errors > 0 || (opts.Strict && rep.Warnings > 0)
+	rep.Blocking = rep.Errors > 0 || rep.TypedError != "" || (opts.Strict && rep.Warnings > 0)
 	return rep, nil
 }
 

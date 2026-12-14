@@ -316,6 +316,24 @@ func TestCleanText(t *testing.T) {
 	}
 }
 
+func TestAuditTypedFailureText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n\nfunc F() { panic(\"x\") }\n\nvar _ = undefinedThing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"audit", "--typed", "--cwd", dir}, &out, &errb); code != 2 {
+		t.Fatalf("want exit 2, got %d (%s)", code, out.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "PROD_PANIC") || !strings.Contains(text, "typed_error:") || !strings.Contains(text, "undefinedThing") {
+		t.Fatalf("want AST finding and typed_error in text output:\n%s", text)
+	}
+}
+
 func TestUnknownFlag(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--bogus"}, &out, &errb); code != 2 {

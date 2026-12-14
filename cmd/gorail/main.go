@@ -206,6 +206,9 @@ func cmdAudit(w io.Writer, opts audit.Options, format string, list bool) (int, e
 	for _, f := range rep.Findings {
 		pf(w, "%s:%d: [%s/%s] %s\n", f.File, f.Line, f.Severity, f.Rule, f.Message)
 	}
+	if rep.TypedError != "" {
+		pf(w, "typed_error: %s\n", rep.TypedError)
+	}
 	pf(w, "score %d/100 | %d files | %d errors | %d warnings | %d waived\n", rep.Score, rep.Files, rep.Errors, rep.Warnings, rep.Waived)
 	return exit(rep.Blocking), nil
 }
