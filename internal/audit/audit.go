@@ -2,6 +2,7 @@
 package audit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,7 +164,7 @@ func Run(opts Options) (*Report, error) {
 	}
 	all = append(all, auditGoMods(root, mods)...)
 	if opts.Typed {
-		typed, typedErr := typedFindings(root)
+		typed, typedErr := typedFindings(context.Background(), root, opts.Exclude)
 		if typedErr != nil {
 			return nil, typedErr
 		}

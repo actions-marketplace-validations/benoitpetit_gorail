@@ -68,6 +68,24 @@ func F() {
 	}
 }
 
+func TestTypedModeWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.work", "go 1.24\n\nuse (\n\t./app\n\t./lib\n)\n")
+	write(t, dir, "app/go.mod", "module example.com/app\n\ngo 1.24\n\nrequire example.com/lib v0.0.0\n\nreplace example.com/lib => ../lib\n")
+	write(t, dir, "app/main.go", "package main\n\nimport \"example.com/lib\"\n\nfunc main() { lib.Greeting(\"x\") }\n")
+	write(t, dir, "lib/go.mod", "module example.com/lib\n\ngo 1.24\n")
+	write(t, dir, "lib/lib.go", "package lib\n\nimport \"sync\"\n\ntype S struct{ mu sync.Mutex }\n\nfunc F(s S) {}\n\nfunc Greeting(name string) string { return \"hi \" + name }\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if got := rules(rep)["MUTEX_COPY"]; got != 1 {
+		t.Fatalf("want 1 MUTEX_COPY from lib, got %d (%+v)", got, rep.Findings)
+	}
+	for _, f := range rep.Findings {
+		if f.File != "lib/lib.go" {
+			t.Fatalf("want file lib/lib.go relative to root, got %q", f.File)
+		}
+	}
+}
+
 func TestTypedModeReportsLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.24\n")
