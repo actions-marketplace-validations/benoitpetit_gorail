@@ -140,6 +140,22 @@ func typedPackageFindings(p listedPackage, exports map[string]string, root strin
 		return nil, fmt.Errorf("typed load: %s", strings.Join(typeErrs, "; "))
 	}
 
+	// Resolve package-level function declarations so `go worker()`
+	// (named goroutine) can be checked like `go func() { ... }()`.
+	decls := map[*types.Func]*ast.FuncDecl{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if fn, ok := info.Defs[fd.Name].(*types.Func); ok {
+				decls[fn] = fd
+			}
+		}
+	}
+	v := &visitor{}
+
 	for _, file := range files {
 		filename := fset.Position(file.Pos()).Filename
 		rel, relErr := filepath.Rel(root, filename)
@@ -157,6 +173,26 @@ func typedPackageFindings(p listedPackage, exports map[string]string, root strin
 				out = append(out, typedFields(info, fset, x.Results, rel, "result")...)
 			case *ast.FuncDecl:
 				out = append(out, typedFields(info, fset, x.Recv, rel, "receiver")...)
+			case *ast.GoStmt:
+				id, ok := x.Call.Fun.(*ast.Ident)
+				if !ok {
+					break
+				}
+				fn, ok := info.Uses[id].(*types.Func)
+				if !ok {
+					break
+				}
+				decl, ok := decls[fn]
+				if !ok {
+					break // cross-package or method value: documented skip
+				}
+				if v.hasInfiniteLoopWithoutExit(decl.Body) {
+					out = append(out, Finding{
+						Rule: "GOROUTINE_NO_STOP", Severity: SevError, File: rel,
+						Line:    fset.Position(x.Pos()).Line,
+						Message: "goroutine runs an infinite loop with no ctx.Done()/done channel/return; it can never stop",
+					})
+				}
 			}
 			return true
 		})

@@ -126,6 +126,39 @@ func TestTypedModeCancelledContext(t *testing.T) {
 	}
 }
 
+func TestTypedNamedGoroutineNoStop(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "a.go", "package x\n\nfunc F() { go worker() }\n")
+	// Declared in another file of the same package on purpose.
+	write(t, dir, "b.go", "package x\n\nfunc worker() { for { println(\"x\") } }\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if got := rules(rep)["GOROUTINE_NO_STOP"]; got != 1 {
+		t.Fatalf("want 1 GOROUTINE_NO_STOP, got %d (%+v)", got, rep.Findings)
+	}
+}
+
+func TestTypedNamedGoroutineWithExitExempt(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport \"context\"\n\nfunc worker(ctx context.Context) {\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn\n\t\tdefault:\n\t\t}\n\t}\n}\n\nfunc F(ctx context.Context) { go worker(ctx) }\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if got := rules(rep)["GOROUTINE_NO_STOP"]; got != 0 {
+		t.Fatalf("want 0 GOROUTINE_NO_STOP with ctx exit, got %d (%+v)", got, rep.Findings)
+	}
+}
+
+func TestTypedMethodGoroutineSkipped(t *testing.T) {
+	// Documented limit: method values are not resolved to declarations.
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\ntype T struct{}\n\nfunc (T) Run() { for { println(\"x\") } }\n\nfunc F(t T) { go t.Run() }\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if got := rules(rep)["GOROUTINE_NO_STOP"]; got != 0 {
+		t.Fatalf("want 0 GOROUTINE_NO_STOP for method value (documented skip), got %d", got)
+	}
+}
+
 func TestTypedModeReportsLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.24\n")
