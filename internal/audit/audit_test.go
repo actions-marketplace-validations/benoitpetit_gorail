@@ -431,3 +431,32 @@ func F() {
 		t.Fatalf("want MUTEX_COPY and CTX_NOT_FIRST in a func literal, got %v", got)
 	}
 }
+
+func TestImportAliases(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport (\n\ts \"sync\"\n\tf \"fmt\"\n\t\"crypto/tls\"\n)\n\nfunc F(m s.Mutex) {}\n\nfunc G(err error) error { return f.Errorf(\"wrap %v\", err) }\n\nfunc C() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }\n")
+	rep := mustRun(t, Options{CWD: dir})
+	got := rules(rep)
+	for _, want := range []string{"MUTEX_COPY", "ERRORF_NO_WRAP"} {
+		if got[want] != 1 {
+			t.Fatalf("want %s=1, got %v (%+v)", want, got[want], rep.Findings)
+		}
+	}
+	if got["TLS_INSECURE"] != 1 {
+		t.Fatalf("want TLS_INSECURE=1 (unaliased control), got %v", got["TLS_INSECURE"])
+	}
+}
+
+func TestImportShadowDocumentedLimit(t *testing.T) {
+	// The AST pass compares syntactic package names resolved through the
+	// import list; a local variable named http is indistinguishable from
+	// the package without type information. This pins the limitation.
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\ntype client struct{}\n\nfunc (client) Get() {}\n\nvar http client\n\nfunc F() { http.Get() }\n")
+	got := rules(mustRun(t, Options{CWD: dir}))
+	if got["HTTP_NO_TIMEOUT"] != 1 {
+		t.Fatalf("want documented HTTP_NO_TIMEOUT=1 for shadowed http, got %v", got)
+	}
+}

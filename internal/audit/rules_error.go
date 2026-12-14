@@ -53,6 +53,7 @@ func (v *visitor) checkAssign(a *ast.AssignStmt) {
 		return
 	}
 	pkg, name := callName(call)
+	pkg = v.pkgName(pkg)
 	// In `x, _ := f()` only calls known to return an error last are flagged,
 	// to avoid false positives (the audit has no type information). In
 	// `_ = f()`, package functions use the same known-fallible list and method
@@ -92,6 +93,7 @@ func (v *visitor) checkTimerAssign(a *ast.AssignStmt) {
 		return
 	}
 	pkg, name := callName(call)
+	pkg = v.pkgName(pkg)
 	if pkg != "time" || (name != "NewTicker" && name != "NewTimer") {
 		return
 	}

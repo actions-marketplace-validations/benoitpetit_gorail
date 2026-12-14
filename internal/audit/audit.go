@@ -11,6 +11,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -417,8 +418,9 @@ func auditFile(path, rel string, goMinor int, style bool) ([]Finding, bool) {
 	}
 	v := &visitor{
 		fset: fset, rel: rel, goMinor: goMinor, style: style, commentLines: commentLines(fset, file),
-		isTest: strings.HasSuffix(rel, "_test.go"),
-		isMain: file.Name.Name == "main",
+		isTest:  strings.HasSuffix(rel, "_test.go"),
+		isMain:  file.Name.Name == "main",
+		imports: importBases(file),
 	}
 	v.scanComments(file)
 	if v.isTest {
@@ -443,6 +445,39 @@ type visitor struct {
 	out      []Finding
 	// commentLines holds the comment text per line; a documented discard needs a reason.
 	commentLines map[int]string
+	// imports maps a local package name to the base of its import path,
+	// so aliased imports (s "sync") resolve to the canonical package.
+	imports map[string]string
+}
+
+// importBases maps each local import name in file to the base of its
+// import path. Blank and dot imports are skipped (unresolved).
+func importBases(file *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, imp := range file.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		local := path.Base(p)
+		if imp.Name != nil {
+			local = imp.Name.Name
+			if local == "_" || local == "." {
+				continue
+			}
+		}
+		out[local] = path.Base(p)
+	}
+	return out
+}
+
+// pkgName resolves a syntactic package identifier to its import base
+// (s -> sync), falling back to the identifier itself when unknown.
+func (v *visitor) pkgName(local string) string {
+	if base, ok := v.imports[local]; ok {
+		return base
+	}
+	return local
 }
 
 func commentLines(fset *token.FileSet, file *ast.File) map[int]string {
@@ -511,6 +546,7 @@ func (v *visitor) visit(n ast.Node) bool {
 
 func (v *visitor) checkCall(c *ast.CallExpr) {
 	pkg, name := callName(c)
+	pkg = v.pkgName(pkg)
 	switch {
 	case pkg == "" && name == "panic":
 		if !v.isMain && !v.inMustFunc() {
@@ -532,7 +568,7 @@ func (v *visitor) checkCall(c *ast.CallExpr) {
 		v.add("HTTP_NO_TIMEOUT", SevWarn, v.line(c), "http."+name+" uses the default client with no timeout; use an http.Client with a Timeout")
 	case pkg == "errors" && name == "New" && len(c.Args) == 1:
 		if inner, ok := c.Args[0].(*ast.CallExpr); ok {
-			if ipkg, iname := callName(inner); ipkg == "fmt" && iname == "Sprintf" {
+			if ipkg, iname := callName(inner); v.pkgName(ipkg) == "fmt" && iname == "Sprintf" {
 				v.add("ERROR_NEW_SPRINTF", SevWarn, v.line(c), "errors.New(fmt.Sprintf(...)) loses %w; use fmt.Errorf")
 			}
 		}

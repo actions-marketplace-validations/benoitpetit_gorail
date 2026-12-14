@@ -128,7 +128,10 @@ name is listed plainly in `.gitignore` are exempt (wildcards and nested paths
 are not interpreted). `ANY_DENSITY` runs only with `--style`. A parse error is
 reported as a blocking `PARSE_ERROR`. When `--typed` cannot load packages, the
 AST findings are still reported and the failure appears as `typed_error`
-(JSON field / text line), blocking like an error. In plain AST mode, `x, _ :=` is checked
+(JSON field / text line), blocking like an error. The AST pass resolves
+aliased imports (`s "sync"`) through the file's import list; a local variable
+shadowing a package name remains a documented limitation of the zero-compile
+pass. In plain AST mode, `x, _ :=` is checked
 for known fallible calls and `_ =` for known error-returning methods; `--typed`
 checks every discard exactly, so a pure call such as `_ = time.Now()` is not a
 finding. Run `gorail audit --list-rules` for the full descriptions.
