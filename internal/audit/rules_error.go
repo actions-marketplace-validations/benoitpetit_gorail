@@ -39,8 +39,46 @@ var errorReturnFuncs = map[string]bool{
 	"flag.Set": true,
 }
 
+// recordBodyVar remembers name when rhs is a .Body selector, scoped to
+// the enclosing function, for READALL_BODY detection through variables.
+func (v *visitor) recordBodyVar(name string, rhs ast.Expr) {
+	sel, ok := rhs.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Body" {
+		return
+	}
+	fn := v.enclosingFunc()
+	if fn == nil {
+		return
+	}
+	if v.bodyVars == nil {
+		v.bodyVars = map[ast.Node]map[string]bool{}
+	}
+	set := v.bodyVars[fn]
+	if set == nil {
+		set = map[string]bool{}
+		v.bodyVars[fn] = set
+	}
+	set[name] = true
+}
+
+// trackBodyValueSpec records `var b io.Reader = r.Body` declarations.
+func (v *visitor) trackBodyValueSpec(spec *ast.ValueSpec) {
+	for i, name := range spec.Names {
+		if i < len(spec.Values) {
+			v.recordBodyVar(name.Name, spec.Values[i])
+		}
+	}
+}
+
 func (v *visitor) checkAssign(a *ast.AssignStmt) {
 	v.checkTimerAssign(a)
+	if len(a.Rhs) == 1 {
+		for _, lhs := range a.Lhs {
+			if id, ok := lhs.(*ast.Ident); ok {
+				v.recordBodyVar(id.Name, a.Rhs[0])
+			}
+		}
+	}
 	if len(a.Rhs) != 1 {
 		return
 	}

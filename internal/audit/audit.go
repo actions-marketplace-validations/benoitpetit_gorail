@@ -476,6 +476,9 @@ type visitor struct {
 	// imports maps a local package name to the base of its import path,
 	// so aliased imports (s "sync") resolve to the canonical package.
 	imports map[string]string
+	// bodyVars tracks, per enclosing function, variables assigned from a
+	// .Body selector so io.ReadAll(b) is recognized like io.ReadAll(r.Body).
+	bodyVars map[ast.Node]map[string]bool
 }
 
 // importBases maps each local import name in file to the base of its
@@ -547,6 +550,8 @@ func (v *visitor) visit(n ast.Node) bool {
 		v.checkCall(node)
 	case *ast.AssignStmt:
 		v.checkAssign(node)
+	case *ast.ValueSpec:
+		v.trackBodyValueSpec(node)
 	case *ast.GoStmt:
 		v.checkGo(node)
 	case *ast.ForStmt:
@@ -601,7 +606,14 @@ func (v *visitor) checkCall(c *ast.CallExpr) {
 			}
 		}
 	case pkg == "io" && name == "ReadAll" && len(c.Args) == 1:
-		if sel, ok := c.Args[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "Body" {
+		isBody := false
+		switch arg := c.Args[0].(type) {
+		case *ast.SelectorExpr:
+			isBody = arg.Sel.Name == "Body"
+		case *ast.Ident:
+			isBody = v.bodyVars[v.enclosingFunc()][arg.Name]
+		}
+		if isBody {
 			v.add("READALL_BODY", SevWarn, v.line(c), "reading a body unbounded; cap it with http.MaxBytesReader or io.LimitReader")
 		}
 	case pkg == "fmt" && strings.HasPrefix(name, "Print"):

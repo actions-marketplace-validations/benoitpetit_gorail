@@ -546,6 +546,24 @@ func F(f *os.File) ([]byte, error) { return io.ReadAll(f) }
 	}
 }
 
+func TestReadAllBodyViaVariable(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc G(r *http.Request) {\n\tvar b io.Reader = r.Body\n\t_, _ = io.ReadAll(b)\n}\n")
+	if got := rules(mustRun(t, Options{CWD: dir})); got["READALL_BODY"] != 1 {
+		t.Fatalf("want READALL_BODY for body held in a variable, got %v", got)
+	}
+}
+
+func TestReadAllBodyVariableScope(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc G(r *http.Request) io.Reader {\n\tvar b io.Reader = r.Body\n\treturn b\n}\n\nfunc H(b io.Reader) {\n\tc := b\n\t_, _ = io.ReadAll(c)\n}\n")
+	if got := rules(mustRun(t, Options{CWD: dir})); got["READALL_BODY"] != 0 {
+		t.Fatalf("want no READALL_BODY outside the assigning function, got %v", got)
+	}
+}
+
 func TestBlankErrorDropPureCallIsNotAnError(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.22\n")
