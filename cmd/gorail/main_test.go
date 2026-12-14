@@ -364,6 +364,58 @@ func TestVersionFlag(t *testing.T) {
 	}
 }
 
+func TestNewKindsAuditClean(t *testing.T) {
+	for _, kind := range scaffold.Kinds {
+		dir := t.TempDir()
+		var out, errb bytes.Buffer
+		if code := run([]string{"new", kind, "demo", "--cwd", dir}, &out, &errb); code != 0 {
+			t.Fatalf("new %s: code %d: %s", kind, code, errb.String())
+		}
+		proj := filepath.Join(dir, "demo")
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{"audit", "--typed", "--strict", "--cwd", proj}, &out, &errb); code != 0 {
+			t.Fatalf("%s: typed audit exit %d:\n%s%s", kind, code, out.String(), errb.String())
+		}
+	}
+}
+
+func TestNewWorkspaceGate(t *testing.T) {
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	if code := run([]string{"new", "workspace", "demo", "--cwd", dir}, &out, &errb); code != 0 {
+		t.Fatalf("new workspace: code %d: %s", code, errb.String())
+	}
+	proj := filepath.Join(dir, "demo")
+	out.Reset()
+	errb.Reset()
+	// Exit code may be 2 from environment-specific steps (e.g. a broken
+	// govulncheck shim); what must hold is that the gate accepted the
+	// workspace layout instead of failing top-level with "no go.mod".
+	_ = run([]string{"gate", "--json", "--allow-degraded", "--cwd", proj}, &out, &errb)
+	var doc map[string]any
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("gate JSON: %v (%s)", err, out.String())
+	}
+	if v, ok := doc["error"]; ok && v != "" {
+		t.Fatalf("gate must accept a go.work workspace top-level, got error %v", v)
+	}
+	steps, ok := doc["gates"].([]any)
+	if !ok {
+		t.Fatalf("want gates array, got %T", doc["gates"])
+	}
+	found := false
+	for _, raw := range steps {
+		step, ok := raw.(map[string]any)
+		if ok && step["name"] == "app/test" && step["status"] == "pass" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want passing app/test step in workspace gate, got %v", steps)
+	}
+}
+
 func TestUnknownFlag(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--bogus"}, &out, &errb); code != 2 {
