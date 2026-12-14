@@ -366,6 +366,20 @@ var protectedRules = map[string]bool{
 	"TLS_INSECURE": true,
 }
 
+// isKnownRule reports whether id names a configurable rule. PARSE_ERROR
+// is emitted but not listed in Rules; it stays configurable as before.
+func isKnownRule(id string) bool {
+	if id == "PARSE_ERROR" {
+		return true
+	}
+	for _, r := range Rules {
+		if r.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // sanitizeConfig drops invalid waivers and protected-rule overrides, and
 // returns a warning for each. An invalid waiver must not silently disappear:
 // the finding stays and the warning explains why.
@@ -384,6 +398,10 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 			warns = append(warns, fmt.Sprintf("waiver %q: rule is protected and cannot be waived, ignored", w.Rule))
 			continue
 		}
+		if !isKnownRule(w.Rule) {
+			warns = append(warns, fmt.Sprintf("waiver %q (%s): unknown rule, ignored", w.Rule, w.Path))
+			continue
+		}
 		result.Waivers = append(result.Waivers, w)
 	}
 	for rule, sev := range cfg.Rules {
@@ -393,7 +411,16 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 			}
 			continue
 		}
-		result.Rules[rule] = sev
+		if !isKnownRule(rule) {
+			warns = append(warns, fmt.Sprintf("rule %q: unknown rule, ignored", rule))
+			continue
+		}
+		switch sev {
+		case "error", "warn", "off":
+			result.Rules[rule] = sev
+		default:
+			warns = append(warns, fmt.Sprintf("rule %q: invalid severity %q (want error|warn|off), ignored", rule, sev))
+		}
 	}
 	return result, warns
 }

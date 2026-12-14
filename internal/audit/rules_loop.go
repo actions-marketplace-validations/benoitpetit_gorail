@@ -142,6 +142,9 @@ func hasStopCall(n ast.Node, name string) bool {
 // hasInfiniteLoopWithoutExit reports a top-level `for { ... }` that has no
 // return, break, labeled exit, or select/channel receive that could stop it.
 func (v *visitor) hasInfiniteLoopWithoutExit(body *ast.BlockStmt) bool {
+	if body == nil {
+		return false // body-less declaration (e.g. assembly-implemented)
+	}
 	for _, stmt := range body.List {
 		f, ok := stmt.(*ast.ForStmt)
 		if !ok || f.Cond != nil || f.Init != nil || f.Post != nil {

@@ -159,6 +159,22 @@ func TestTypedMethodGoroutineSkipped(t *testing.T) {
 	}
 }
 
+func TestTypedNamedGoroutineNoBodyDecl(t *testing.T) {
+	// worker is implemented in assembly: its declaration has no body.
+	// Typed named-goroutine resolution must not panic on it.
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nfunc worker()\n\nfunc F() { go worker() }\n")
+	write(t, dir, "worker.s", "#include \"textflag.h\"\n\nTEXT ·worker(SB), NOSPLIT, $0-0\n\tRET\n")
+	rep := mustRun(t, Options{CWD: dir, Typed: true})
+	if rep.TypedError != "" {
+		t.Fatalf("asm-backed declaration must type-check, got TypedError %q", rep.TypedError)
+	}
+	if got := rules(rep)["GOROUTINE_NO_STOP"]; got != 0 {
+		t.Fatalf("want 0 GOROUTINE_NO_STOP for body-less declaration, got %d", got)
+	}
+}
+
 func TestTypedModeReportsLoadErrors(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "go.mod", "module x\n\ngo 1.24\n")
