@@ -22,8 +22,6 @@ library, a goroutine that can never stop, a copied mutex, or "tests pass"
 without the tests having run. gorail makes those checks mechanical instead of a
 matter of trust.
 
-Latest release: [v0.2.1](https://github.com/benoitpetit/gorail/releases/tag/v0.2.1).
-
 ## What you get
 
 - **Audit** 25 AST rules plus parse errors, with JSON/SARIF output, waivers
