@@ -70,10 +70,11 @@ type Report struct {
 // Options control a run.
 type Options struct {
 	CWD     string
-	Strict  bool     // warnings also block
-	Style   bool     // enable style-only rules such as ANY_DENSITY
-	Typed   bool     // add type-aware checks (loads packages)
-	Exclude []string // slash-separated path prefixes (relative to CWD) to skip
+	Strict  bool            // warnings also block
+	Style   bool            // enable style-only rules such as ANY_DENSITY
+	Typed   bool            // add type-aware checks (loads packages)
+	Exclude []string        // slash-separated path prefixes (relative to CWD) to skip
+	Ctx     context.Context // optional cancellation/deadline; nil means Background
 }
 
 // RuleDoc describes a rule for --list-rules.
@@ -123,6 +124,13 @@ func Run(opts Options) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve cwd: %w", err)
 	}
+	ctx := opts.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cfg, configWarnings := loadConfig(root)
 	rep := &Report{CWD: root, Findings: []Finding{}, ConfigWarnings: configWarnings}
 	var all []Finding
@@ -130,6 +138,9 @@ func Run(opts Options) (*Report, error) {
 	ignored := gitignoredDirs(root)
 	mods := collectModules(root, opts.Exclude, ignored)
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		if err != nil {
 			return err
 		}
@@ -167,7 +178,7 @@ func Run(opts Options) (*Report, error) {
 	}
 	all = append(all, auditGoMods(root, mods)...)
 	if opts.Typed {
-		typed, typedErr := typedFindings(context.Background(), root, opts.Exclude)
+		typed, typedErr := typedFindings(ctx, root, opts.Exclude)
 		if typedErr != nil {
 			rep.TypedError = typedErr.Error()
 		}

@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -326,5 +327,17 @@ exit 0
 	s := tidyStep(project(t), time.Second)
 	if s.Status != Fail {
 		t.Fatalf("want fail on Go 1.23, got %+v", s)
+	}
+}
+
+func TestGateAuditStepCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := auditStep(ctx, project(t), false, time.Second)
+	if s.Status != Fail {
+		t.Fatalf("want fail on cancelled context, got %+v", s)
+	}
+	if !strings.Contains(s.Output, "timed out") {
+		t.Fatalf("want timed out output, got %q", s.Output)
 	}
 }

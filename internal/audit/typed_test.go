@@ -1,6 +1,11 @@
 package audit
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestTypedMode(t *testing.T) {
 	dir := t.TempDir()
@@ -96,6 +101,27 @@ func TestTypedModeExclude(t *testing.T) {
 	}
 	if rep.Files != 0 {
 		t.Fatalf("want 0 files scanned, got %d", rep.Files)
+	}
+}
+
+func TestTypedModeCancelledContext(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nfunc F() int { return 1 }\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(Options{CWD: dir, Typed: true, Ctx: ctx})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("want context canceled error, got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("audit did not return promptly on cancelled context")
 	}
 }
 
