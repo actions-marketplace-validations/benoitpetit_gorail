@@ -20,7 +20,7 @@ func (v *visitor) checkGo(g *ast.GoStmt) {
 			v.add("LOOPVAR_CAPTURE", SevWarn, v.line(g), "goroutine captures loop variable with go < 1.22; pass it as an argument")
 		}
 	}
-	if hasInfiniteLoopWithoutExit(lit.Body) {
+	if v.hasInfiniteLoopWithoutExit(lit.Body) {
 		v.add("GOROUTINE_NO_STOP", SevError, v.line(g), "goroutine runs an infinite loop with no ctx.Done()/done channel/return; it can never stop")
 	}
 }
@@ -77,7 +77,7 @@ func paramsShadow(lit *ast.FuncLit, names map[string]bool) bool {
 }
 
 // selectHasExit reports a select clause whose body really leaves the loop.
-func selectHasExit(sel *ast.SelectStmt) bool {
+func (v *visitor) selectHasExit(sel *ast.SelectStmt) bool {
 	for _, stmt := range sel.Body.List {
 		clause, ok := stmt.(*ast.CommClause)
 		if !ok {
@@ -93,7 +93,7 @@ func selectHasExit(sel *ast.SelectStmt) bool {
 					exits = true
 				}
 			case *ast.CallExpr:
-				if pkg, name := callName(x); pkg == "os" && name == "Exit" {
+				if pkg, name := callName(x); v.pkgName(pkg) == "os" && name == "Exit" {
 					exits = true
 				}
 			}
@@ -141,7 +141,10 @@ func hasStopCall(n ast.Node, name string) bool {
 
 // hasInfiniteLoopWithoutExit reports a top-level `for { ... }` that has no
 // return, break, labeled exit, or select/channel receive that could stop it.
-func hasInfiniteLoopWithoutExit(body *ast.BlockStmt) bool {
+func (v *visitor) hasInfiniteLoopWithoutExit(body *ast.BlockStmt) bool {
+	if body == nil {
+		return false // body-less declaration (e.g. assembly-implemented)
+	}
 	for _, stmt := range body.List {
 		f, ok := stmt.(*ast.ForStmt)
 		if !ok || f.Cond != nil || f.Init != nil || f.Post != nil {
@@ -157,11 +160,11 @@ func hasInfiniteLoopWithoutExit(body *ast.BlockStmt) bool {
 					exits = true
 				}
 			case *ast.SelectStmt:
-				if selectHasExit(x) {
+				if v.selectHasExit(x) {
 					exits = true
 				}
 			case *ast.CallExpr:
-				if pkg, name := callName(x); pkg == "os" && name == "Exit" {
+				if pkg, name := callName(x); v.pkgName(pkg) == "os" && name == "Exit" {
 					exits = true
 				}
 			}

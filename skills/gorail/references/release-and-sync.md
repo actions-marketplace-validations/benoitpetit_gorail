@@ -2,7 +2,9 @@
 
 Use when cutting a gorail release, or when a behavior change must be reflected
 in the embedded skill, references, README and generated CI template. The tag is
-the version: gorail has no version constant in the CLI.
+the version: release builds stamp it into `main.version`
+(`-X main.version=<tag-without-v>`) and `gorail --version` prints it; local
+builds fall back to the module version in build info, then `dev`.
 
 ## Preflight
 
@@ -64,6 +66,17 @@ the version: gorail has no version constant in the CLI.
 - Smoke-test the downloaded binary with `--version` or a safe read-only command. Checksums and a green workflow prove packaging and build, not runtime behavior.
 - A published release is not a deployed host. Pushing `main` or the tag may trigger an auto-deploy, but verify the target version/build only when the target is reachable; if it is not, report the exact blocker and the credential or action needed. Do not claim the live service is updated from a green release.
 - The workflow may generate only a Full Changelog link. Curate the notes with a file and `gh release edit vX.Y.Z --notes-file notes.md`.
+
+## Canonical skill copy
+
+`skills/gorail/` in this repository is the only source of truth for the
+shipped skill. Installed copies (for example
+`~/.config/opencode/skills/gorail`, `~/.claude/skills/gorail`) are derived
+artifacts: never edit them in place. After changing the embedded skill,
+refresh the installed copies with `gorail install --all --force` (or
+`--project` per repo) and diff them against `skills/gorail/` before calling
+the docs coherent. Generated CI pins are kept aligned with
+`.github/workflows/ci.yml` by `TestGeneratedCIPinsMatchRepoCI`.
 
 ## Pitfalls
 

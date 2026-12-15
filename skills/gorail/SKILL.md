@@ -72,10 +72,11 @@ acceptance you must state in your report.
   call that must not fire and a known fallible call that must — or a one-way
   test lets false positives or false negatives survive.
 - The gate's audit step is AST-only; it does not pass `--typed`. Type-aware
-  checks are opt-in, and `--typed` aborts the whole audit on any type error, so
-  it cannot audit a tree that already fails to type-check. Run it deliberately
-  on a clean tree when a dropped error could hide behind an interface or a sync
-  value sits inside a struct.
+  checks are opt-in: when `--typed` cannot load packages, it reports
+  `typed_error` (blocking, exit 2) and still returns the AST findings, so a
+  tree that fails to type-check is audited in AST mode with the failure
+  explicit. Run it deliberately when a dropped error could hide behind an
+  interface or a sync value sits inside a struct.
 - A gate step must detect a missing tool or unsupported flag by probing the
   toolchain/flag, not by matching stderr text; otherwise a real failure on a
   supported version can be misclassified as degraded and accepted.

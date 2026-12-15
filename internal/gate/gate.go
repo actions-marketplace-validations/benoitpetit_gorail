@@ -101,8 +101,10 @@ func moduleSteps(cwd string, opts Options) []Step {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
+	auditCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	return []Step{
-		auditStep(cwd, opts.Strict),
+		auditStep(auditCtx, cwd, opts.Strict, timeout),
 		fmtStep(cwd, timeout),
 		importsStep(cwd, timeout),
 		cmdStep("vet", cwd, timeout, "go", "vet", "./..."),
@@ -268,21 +270,31 @@ func failed(rep *Report, msg string) *Report {
 	return rep
 }
 
-func auditStep(cwd string, strict bool) Step {
+func auditStep(ctx context.Context, cwd string, strict bool, timeout time.Duration) Step {
 	start := time.Now()
 	s := Step{Name: "audit", Command: "gorail audit"}
-	r, err := audit.Run(audit.Options{CWD: cwd, Strict: strict})
+	if ctx.Err() != nil {
+		s.Status, s.Output = Fail, fmt.Sprintf("timed out after %s", timeout)
+		s.DurationMS = time.Since(start).Milliseconds()
+		return s
+	}
+	r, err := audit.Run(audit.Options{CWD: cwd, Strict: strict, Ctx: ctx}) //nolint:contextcheck // ctx passed via Options.Ctx by design
 	s.DurationMS = time.Since(start).Milliseconds()
 	switch {
 	case err != nil:
-		s.Status, s.Output = Fail, err.Error()
+		s.Status = Fail
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			s.Output = fmt.Sprintf("timed out after %s", timeout)
+		} else {
+			s.Output = err.Error()
+		}
 	case r.Blocking:
 		s.Status = Fail
 		s.Output = fmt.Sprintf("score %d/100: %d errors, %d warnings (run `gorail audit`)", r.Score, r.Errors, r.Warnings)
 	default:
 		s.Status = Pass
 	}
-	if len(r.ConfigWarnings) > 0 {
+	if err == nil && len(r.ConfigWarnings) > 0 {
 		s.Output = strings.Join(r.ConfigWarnings, "\n") + "\n" + s.Output
 	}
 	return s
@@ -323,7 +335,9 @@ func testStep(cwd string, timeout time.Duration) Step {
 }
 
 func raceAvailable() bool {
-	out, err := exec.CommandContext(context.Background(), "go", "env", "CGO_ENABLED").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", "env", "CGO_ENABLED").Output()
 	return err == nil && strings.TrimSpace(string(out)) == "1"
 }
 
@@ -379,7 +393,9 @@ func tidyStep(cwd string, timeout time.Duration) Step {
 
 // supportsTidyDiff reports whether the go in PATH is at least 1.23.
 func supportsTidyDiff(cwd string) bool {
-	cmd := exec.CommandContext(context.Background(), "go", "env", "GOVERSION")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
 	cmd.Dir = cwd
 	out, err := cmd.Output()
 	if err != nil {

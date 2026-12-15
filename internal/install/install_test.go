@@ -147,3 +147,57 @@ func TestInstallAgentsList(t *testing.T) {
 		t.Fatalf("hermes should be listed and detected, got %+v", found)
 	}
 }
+
+func TestInstallForcePurgesStaleFiles(t *testing.T) {
+	proj := t.TempDir()
+	if _, err := Run(Options{Project: proj}); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(proj, ".agents", "skills", "gorail")
+	stale := filepath.Join(dst, "STALE-OLD.md")
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(Options{Project: proj, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || !res[0].OK {
+		t.Fatalf("force reinstall must succeed: %+v", res)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("want stale file purged, stat err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "SKILL.md")); err != nil {
+		t.Fatalf("skill must be reinstalled after purge: %v", err)
+	}
+}
+
+func TestInstallRefusesSymlinkedSkillDir(t *testing.T) {
+	proj := t.TempDir()
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(proj, ".agents", "skills", "gorail")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, dst); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(Options{Project: proj, Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].OK || !strings.Contains(res[0].Error, "symlink") {
+		t.Fatalf("want symlink refusal, got %+v", res)
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "keep" {
+		t.Fatalf("sentinel must be untouched: %v %q", err, data)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("nothing must be written through the symlink, stat err = %v", err)
+	}
+}

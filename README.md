@@ -22,8 +22,6 @@ library, a goroutine that can never stop, a copied mutex, or "tests pass"
 without the tests having run. gorail makes those checks mechanical instead of a
 matter of trust.
 
-Latest release: [v0.2.1](https://github.com/benoitpetit/gorail/releases/tag/v0.2.1).
-
 ## What you get
 
 - **Audit** 25 AST rules plus parse errors, with JSON/SARIF output, waivers
@@ -93,8 +91,11 @@ The action builds gorail from the action repo, installs `golangci-lint`,
 | `gorail gate` | Run audit, `gofmt`, `goimports`, `go vet`, lint, tests with the race detector, `govulncheck` and `go mod tidy -diff`. At a `go.work` root with no root `go.mod`, it gates every module and aggregates the results. A degraded step fails the gate unless `--allow-degraded`. |
 | `gorail install` | Copy the embedded skill into agent skill directories; `--target`, `--all`, `--project`, `--list`, and `--force` (it refuses to overwrite without `--force`). |
 
-Every command accepts `--json` and `--cwd DIR`. Exit codes: `0` clean, `2`
-blocking finding, failed gate, or usage/tool error. A missing optional tool
+Every command accepts `--json` and `--cwd DIR`. `gorail --version` prints the
+binary version (stamped from the release tag; `dev` for local builds). Exit
+codes: `0` clean, `2` blocking finding, failed gate, or usage/tool error.
+Note: when run via `go run`, exit code 2 surfaces as exit 1 — use a built
+binary in scripts that branch on the exit code. A missing optional tool
 is reported as `degraded`, never as `pass`, and `degraded` blocks the gate
 unless you pass `--allow-degraded`.
 
@@ -113,20 +114,27 @@ Executables installed with `go install` must be available on `PATH` (usually
 
 ## Audit rules
 
-Twenty-five rules, grouped by what they protect:
+Twenty-six rules, grouped by what they protect:
 
 - **Correctness:** `PROD_PANIC`, `MUTEX_COPY`, `DEFER_IN_LOOP`, `EXIT_IN_LIB`
 - **Security:** `TLS_INSECURE`
-- **Errors:** `BLANK_ERROR_DROP`, `ERRORF_NO_WRAP`, `ERROR_NEW_SPRINTF`
+- **Errors:** `BLANK_ERROR_DROP`, `ERRORF_NO_WRAP`, `ERROR_NEW_SPRINTF`, `TYPED_LOAD`
 - **Concurrency and lifecycle:** `GOROUTINE_NO_STOP`, `GO_IN_LOOP`, `WG_ADD_IN_GOROUTINE`, `LOOPVAR_CAPTURE`
 - **Resources and I/O:** `DEFER_CLOSE_UNCHECKED`, `SCANNER_ERR_UNCHECKED`, `READALL_BODY`, `HTTP_NO_TIMEOUT`, `TIME_AFTER_IN_LOOP`, `TIME_TICK`
 - **Context:** `CTX_BACKGROUND`, `CTX_NOT_FIRST`
 - **Hygiene:** `INIT_SIDE_EFFECT`, `PRINT_IN_LIB`, `ANY_DENSITY`, `NOLINT_NO_REASON`, `REPLACE_DIRECTIVE`
 
-`_test.go` files, generated files, `vendor/`, `testdata/` and directories whose
-name is listed plainly in `.gitignore` are exempt (wildcards and nested paths
-are not interpreted). `ANY_DENSITY` runs only with `--style`. A parse error is
-reported as a blocking `PARSE_ERROR`. In plain AST mode, `x, _ :=` is checked
+`_test.go` files, generated files, `vendor/`, `testdata/` and directories
+matched by the root `.gitignore` (plain or `/`-anchored names; wildcards,
+negations and nested paths are not interpreted) are exempt. `ANY_DENSITY` runs only with `--style`. A parse error is
+reported as a blocking `PARSE_ERROR`. Auditing a tree with no scannable Go
+files is an error (exit 2), not a clean score. When `--typed` cannot load packages, the
+AST findings are still reported and the failure appears as `typed_error`
+(JSON field / text line), blocking like an error and deducting 8 points
+from the score. The AST pass resolves
+aliased imports (`s "sync"`) through the file's import list; a local variable
+shadowing a package name remains a documented limitation of the zero-compile
+pass. In plain AST mode, `x, _ :=` is checked
 for known fallible calls and `_ =` for known error-returning methods; `--typed`
 checks every discard exactly, so a pure call such as `_ = time.Now()` is not a
 finding. Run `gorail audit --list-rules` for the full descriptions.

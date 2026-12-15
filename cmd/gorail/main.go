@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -40,11 +41,30 @@ Commands:
 Common flags: --json  --cwd DIR.  Exit codes: 0 clean, 2 blocking issue.
 `
 
+// version is stamped at release time with -X main.version=<tag-without-v>.
+var version = "dev"
+
+// resolvedVersion reports the ldflags-stamped version, else the module
+// version recorded in build info (go install module@version), else dev.
+func resolvedVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		pr(stdout, usage)
+		return 0
+	}
+	if args[0] == "--version" || args[0] == "-version" || args[0] == "version" {
+		pf(stdout, "gorail %s\n", resolvedVersion())
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
@@ -206,6 +226,9 @@ func cmdAudit(w io.Writer, opts audit.Options, format string, list bool) (int, e
 	for _, f := range rep.Findings {
 		pf(w, "%s:%d: [%s/%s] %s\n", f.File, f.Line, f.Severity, f.Rule, f.Message)
 	}
+	if rep.TypedError != "" {
+		pf(w, "typed_error: %s\n", rep.TypedError)
+	}
 	pf(w, "score %d/100 | %d files | %d errors | %d warnings | %d waived\n", rep.Score, rep.Files, rep.Errors, rep.Warnings, rep.Waived)
 	return exit(rep.Blocking), nil
 }
@@ -242,13 +265,15 @@ func writeDoctorText(w io.Writer, rep *doctor.Report) {
 		mark := "ok     "
 		if !t.Found {
 			mark = "missing"
+		} else if !t.Runnable {
+			mark = "broken "
 		}
 		pf(w, "%s %-14s %s", mark, t.Name, t.Purpose)
 		if t.Version != "" {
 			pf(w, " %s", t.Version)
 		}
 		pl(w, "")
-		if !t.Found && t.InstallHint != "" {
+		if !t.Runnable && t.InstallHint != "" {
 			pf(w, "        install: %s\n", t.InstallHint)
 		}
 	}
@@ -298,6 +323,13 @@ func cmdClean(w io.Writer, o clean.Options, asJSON bool) (int, error) {
 	}
 	for _, c := range rep.Commands {
 		pl(w, c)
+	}
+	skipLabel := "skipped: "
+	if !rep.Applied {
+		skipLabel = "would skip: "
+	}
+	for _, s := range rep.Skipped {
+		pl(w, skipLabel+s)
 	}
 	if rep.Applied {
 		pf(w, "freed %.1f MiB\n", float64(rep.Freed)/1048576)

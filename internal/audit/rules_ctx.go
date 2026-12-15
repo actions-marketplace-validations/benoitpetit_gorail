@@ -14,22 +14,22 @@ func (v *visitor) enclosingHasCtx() bool {
 		default:
 			continue
 		}
-		if hasCtxParam(ft) {
+		if v.hasCtxParam(ft) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasCtxParam(ft *ast.FuncType) bool {
+func (v *visitor) hasCtxParam(ft *ast.FuncType) bool {
 	if ft == nil || ft.Params == nil {
 		return false
 	}
 	for _, p := range ft.Params.List {
-		if isSelector(p.Type, "context", "Context") {
+		if v.isPkgSelector(p.Type, "context", "Context") {
 			return true
 		}
-		if star, ok := p.Type.(*ast.StarExpr); ok && isSelector(star.X, "http", "Request") {
+		if star, ok := p.Type.(*ast.StarExpr); ok && v.isPkgSelector(star.X, "http", "Request") {
 			return true
 		}
 	}
@@ -43,4 +43,18 @@ func isSelector(e ast.Expr, pkg, name string) bool {
 	}
 	id, ok := sel.X.(*ast.Ident)
 	return ok && id.Name == pkg && sel.Sel.Name == name
+}
+
+// isPkgSelector is isSelector with the package identifier resolved
+// through the file's imports, so aliased packages match their base.
+func (v *visitor) isPkgSelector(e ast.Expr, pkg, name string) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || v.pkgName(id.Name) != pkg {
+		return false
+	}
+	return isSelector(e, id.Name, name)
 }

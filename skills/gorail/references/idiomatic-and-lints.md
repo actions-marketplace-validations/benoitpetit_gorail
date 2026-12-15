@@ -99,9 +99,10 @@ dedicated scanner.
 
 In plain mode, `BLANK_ERROR_DROP` flags `x, _ := f()` for known fallible calls
 and `_ = f.Close()`-style known error methods; a pure call such as
-`_ = time.Now()` is not a finding. `--typed` checks every discard exactly, but
-aborts the whole audit on any type error: use it on a clean tree, not as a
-substitute for the gate.
+`_ = time.Now()` is not a finding. `--typed` checks every discard exactly;
+when packages fail to load it reports `typed_error` (blocking) and still
+returns the AST findings. It complements the gate; it is not a substitute
+for it.
 
 `gorail new`/`gorail init` write a strict config without the tool-specific
 `gosec` exemptions for `G204|G304|G301|G306`; a legitimate validated path can

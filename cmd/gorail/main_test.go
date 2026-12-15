@@ -83,6 +83,7 @@ func TestSubcommandHelpExitsSuccessfully(t *testing.T) {
 
 func TestAuditJSON(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, dir, "x.go", "package x\n")
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--cwd", dir, "--json"}, &out, &errb); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
@@ -108,6 +109,7 @@ func writeFile(t *testing.T, dir, name, body string) {
 
 func TestAuditFormats(t *testing.T) {
 	dir := t.TempDir()
+	writeFile(t, dir, "x.go", "package x\n")
 	var out, errb bytes.Buffer
 	if code := run([]string{"audit", "--cwd", dir, "--format", "sarif"}, &out, &errb); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
@@ -289,7 +291,7 @@ func TestDoctorInstallHintText(t *testing.T) {
 	var out bytes.Buffer
 	writeDoctorText(&out, &doctor.Report{Tools: []doctor.Tool{
 		{Name: "gotestsum", Purpose: "readable test output", InstallHint: "go install gotest.tools/gotestsum@latest"},
-		{Name: "staticcheck", Found: true, Purpose: "extra static analysis", InstallHint: "must not be shown"},
+		{Name: "staticcheck", Found: true, Runnable: true, Purpose: "extra static analysis", InstallHint: "must not be shown"},
 		{Name: "unknown", Purpose: "no known installation"},
 	}})
 	text := out.String()
@@ -304,6 +306,27 @@ func TestDoctorInstallHintText(t *testing.T) {
 	}
 }
 
+func TestDoctorTextBrokenTool(t *testing.T) {
+	var out bytes.Buffer
+	writeDoctorText(&out, &doctor.Report{Tools: []doctor.Tool{
+		{Name: "go", Found: true, Runnable: false, Purpose: "compiler and toolchain"},
+		{Name: "gofmt", Found: true, Runnable: true, Purpose: "formatting gate"},
+	}})
+	text := out.String()
+	if !strings.Contains(text, "broken  go") {
+		t.Fatalf("broken go must render with broken marker:\n%s", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == "go" && fields[0] != "broken" {
+			t.Fatalf("go line must carry the broken marker, got %q", line)
+		}
+	}
+	if !strings.Contains(text, "ok      gofmt") {
+		t.Fatalf("runnable gofmt must render ok:\n%s", text)
+	}
+}
+
 func TestCleanText(t *testing.T) {
 	t.Setenv("GOCACHE", t.TempDir())
 	t.Setenv("GOMODCACHE", t.TempDir())
@@ -313,6 +336,124 @@ func TestCleanText(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "GOCACHE") || !strings.Contains(out.String(), "go clean -cache -testcache") {
 		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestCleanTextSkipped(t *testing.T) {
+	t.Setenv("GOCACHE", t.TempDir())
+	t.Setenv("GOMODCACHE", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := run([]string{"clean", "--apply", "--min-mb", "1024"}, &out, &errb); code != 0 {
+		t.Fatalf("code %d (%s)", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "skipped: GOCACHE below threshold") {
+		t.Fatalf("text output must explain the skip:\n%s", out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"clean", "--min-mb", "1024"}, &out, &errb); code != 0 {
+		t.Fatalf("dry-run code %d (%s)", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "would skip: GOCACHE below threshold") {
+		t.Fatalf("dry-run must use would-skip wording:\n%s", out.String())
+	}
+}
+
+func TestAuditTypedFailureText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n\nfunc F() { panic(\"x\") }\n\nvar _ = undefinedThing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"audit", "--typed", "--cwd", dir}, &out, &errb); code != 2 {
+		t.Fatalf("want exit 2, got %d (%s)", code, out.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "PROD_PANIC") || !strings.Contains(text, "typed_error:") || !strings.Contains(text, "undefinedThing") {
+		t.Fatalf("want AST finding and typed_error in text output:\n%s", text)
+	}
+}
+
+func TestAuditEmptyDirExit2(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"audit", "--cwd", t.TempDir()}, &out, &errb); code != 2 {
+		t.Fatalf("want exit 2 on empty dir, got %d (%s)", code, out.String())
+	}
+	if !strings.Contains(errb.String(), "no scannable Go files") {
+		t.Fatalf("want no-scannable-files error on stderr, got %q", errb.String())
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	old := version
+	version = "1.2.3"
+	defer func() { version = old }()
+	var out, errb bytes.Buffer
+	code := run([]string{"--version"}, &out, &errb)
+	if code != 0 || out.String() != "gorail 1.2.3\n" {
+		t.Fatalf("want exit 0 and %q, got code=%d out=%q err=%q", "gorail 1.2.3\n", code, out.String(), errb.String())
+	}
+	for _, arg := range []string{"-version", "version"} {
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{arg}, &out, &errb); code != 0 || out.String() != "gorail 1.2.3\n" {
+			t.Fatalf("%s: want exit 0 and version line, got code=%d out=%q", arg, code, out.String())
+		}
+	}
+}
+
+func TestNewKindsAuditClean(t *testing.T) {
+	for _, kind := range scaffold.Kinds {
+		dir := t.TempDir()
+		var out, errb bytes.Buffer
+		if code := run([]string{"new", kind, "demo", "--cwd", dir}, &out, &errb); code != 0 {
+			t.Fatalf("new %s: code %d: %s", kind, code, errb.String())
+		}
+		proj := filepath.Join(dir, "demo")
+		out.Reset()
+		errb.Reset()
+		if code := run([]string{"audit", "--typed", "--strict", "--cwd", proj}, &out, &errb); code != 0 {
+			t.Fatalf("%s: typed audit exit %d:\n%s%s", kind, code, out.String(), errb.String())
+		}
+	}
+}
+
+func TestNewWorkspaceGate(t *testing.T) {
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	if code := run([]string{"new", "workspace", "demo", "--cwd", dir}, &out, &errb); code != 0 {
+		t.Fatalf("new workspace: code %d: %s", code, errb.String())
+	}
+	proj := filepath.Join(dir, "demo")
+	out.Reset()
+	errb.Reset()
+	// Exit code may be 2 from environment-specific steps (e.g. a broken
+	// govulncheck shim); what must hold is that the gate accepted the
+	// workspace layout instead of failing top-level with "no go.mod".
+	_ = run([]string{"gate", "--json", "--allow-degraded", "--cwd", proj}, &out, &errb)
+	var doc map[string]any
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("gate JSON: %v (%s)", err, out.String())
+	}
+	if v, ok := doc["error"]; ok && v != "" {
+		t.Fatalf("gate must accept a go.work workspace top-level, got error %v", v)
+	}
+	steps, ok := doc["gates"].([]any)
+	if !ok {
+		t.Fatalf("want gates array, got %T", doc["gates"])
+	}
+	found := false
+	for _, raw := range steps {
+		step, ok := raw.(map[string]any)
+		if ok && step["name"] == "app/test" && step["status"] == "pass" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want passing app/test step in workspace gate, got %v", steps)
 	}
 }
 

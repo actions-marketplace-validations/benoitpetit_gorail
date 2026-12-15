@@ -33,95 +33,176 @@ type listedPackage struct {
 // It loads packages with the standard toolchain only: `go list -export` gives
 // the export data of every dependency, then go/types checks the target
 // packages against it.
-func typedFindings(root string) ([]Finding, error) {
-	cmd := exec.CommandContext(context.Background(), "go", "list", "-export", "-deps", "-compiled", "-json", "./...")
-	cmd.Dir = root
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("typed load: %s", msg)
+func typedFindings(ctx context.Context, root string, exclude []string) ([]Finding, error) {
+	mods := collectModules(root, exclude, gitignorePatterns(root))
+	if len(mods) == 0 {
+		return nil, fmt.Errorf("typed load: no go.mod found under %s", root)
 	}
-
 	exports := map[string]string{}
 	var roots []listedPackage
-	dec := json.NewDecoder(&stdout)
-	for {
-		var p listedPackage
-		if err := dec.Decode(&p); err == io.EOF {
-			break
-		} else if err != nil {
-			return nil, fmt.Errorf("typed load: %w", err)
+	seenRoots := map[string]bool{}
+	var firstErr error
+	recordErr := func(err error) {
+		if firstErr == nil {
+			firstErr = err
 		}
-		if p.Export != "" {
-			exports[p.ImportPath] = p.Export
+	}
+	for _, m := range mods {
+		cmd := exec.CommandContext(ctx, "go", "list", "-export", "-deps", "-compiled", "-json", "./...")
+		cmd.Dir = m.dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			msg := strings.TrimSpace(stderr.String())
+			if msg == "" {
+				msg = err.Error()
+			}
+			recordErr(fmt.Errorf("typed load: %s", msg))
+			continue
 		}
-		if !p.DepOnly {
-			roots = append(roots, p)
+		dec := json.NewDecoder(&stdout)
+		for {
+			var p listedPackage
+			if err := dec.Decode(&p); err == io.EOF {
+				break
+			} else if err != nil {
+				recordErr(fmt.Errorf("typed load: %w", err))
+				break
+			}
+			if p.Export != "" {
+				exports[p.ImportPath] = p.Export
+			}
+			if p.DepOnly {
+				continue
+			}
+			if rel, relErr := filepath.Rel(root, p.Dir); relErr == nil && excluded(exclude, filepath.ToSlash(rel)) {
+				continue
+			}
+			key := p.Dir + "\x00" + p.ImportPath
+			if !seenRoots[key] {
+				seenRoots[key] = true
+				roots = append(roots, p)
+			}
 		}
 	}
 
 	var out []Finding
+	seen := map[string]bool{}
 	for _, p := range roots {
-		fset := token.NewFileSet()
-		var files []*ast.File
-		for _, name := range p.CompiledGoFiles {
-			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ParseComments)
-			if err != nil {
-				return nil, fmt.Errorf("typed load: %w", err)
+		pkgFindings, err := typedPackageFindings(p, exports, root)
+		if err != nil {
+			recordErr(err)
+			continue
+		}
+		for _, f := range pkgFindings {
+			if k := findingKey(f); !seen[k] {
+				seen[k] = true
+				out = append(out, f)
 			}
-			files = append(files, f)
 		}
-		info := &types.Info{
-			Types: map[ast.Expr]types.TypeAndValue{},
-			Defs:  map[*ast.Ident]types.Object{},
-			Uses:  map[*ast.Ident]types.Object{},
-		}
-		var typeErrs []string
-		conf := types.Config{
-			Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-				export, ok := exports[path]
-				if !ok {
-					return nil, fmt.Errorf("no export data for %s", path)
-				}
-				return os.Open(export)
-			}),
-			Error: func(err error) { typeErrs = append(typeErrs, err.Error()) },
-		}
-		if _, err := conf.Check(p.ImportPath, fset, files, info); err != nil && len(typeErrs) == 0 {
-			typeErrs = append(typeErrs, err.Error())
-		}
-		if len(typeErrs) > 0 {
-			return nil, fmt.Errorf("typed load: %s", strings.Join(typeErrs, "; "))
-		}
+	}
+	return out, firstErr
+}
 
-		for _, file := range files {
-			filename := fset.Position(file.Pos()).Filename
-			rel, relErr := filepath.Rel(root, filename)
-			if relErr != nil || strings.HasPrefix(rel, "..") {
-				rel = filepath.Join(p.Dir, filepath.Base(filename))
-				if r2, err := filepath.Rel(root, rel); err == nil {
-					rel = r2
+// typedPackageFindings type-checks one listed package against the export
+// data collected by typedFindings and returns its findings.
+func typedPackageFindings(p listedPackage, exports map[string]string, root string) ([]Finding, error) {
+	var out []Finding
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, name := range p.CompiledGoFiles {
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ParseComments)
+		if err != nil {
+			return nil, fmt.Errorf("typed load: %w", err)
+		}
+		files = append(files, f)
+	}
+	info := &types.Info{
+		Types: map[ast.Expr]types.TypeAndValue{},
+		Defs:  map[*ast.Ident]types.Object{},
+		Uses:  map[*ast.Ident]types.Object{},
+	}
+	var typeErrs []string
+	conf := types.Config{
+		Importer: importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+			export, ok := exports[path]
+			if !ok {
+				return nil, fmt.Errorf("no export data for %s", path)
+			}
+			return os.Open(export)
+		}),
+		Error: func(err error) { typeErrs = append(typeErrs, err.Error()) },
+	}
+	if _, err := conf.Check(p.ImportPath, fset, files, info); err != nil && len(typeErrs) == 0 {
+		typeErrs = append(typeErrs, err.Error())
+	}
+	if len(typeErrs) > 0 {
+		return nil, fmt.Errorf("typed load: %s", strings.Join(typeErrs, "; "))
+	}
+
+	// Resolve package-level function declarations so `go worker()`
+	// (named goroutine) can be checked like `go func() { ... }()`.
+	// Imports travel with the declaration: exit detection inside the
+	// worker body (os.Exit) must resolve aliases from its own file.
+	type namedDecl struct {
+		decl    *ast.FuncDecl
+		imports map[string]string
+	}
+	decls := map[*types.Func]namedDecl{}
+	for _, file := range files {
+		imports := importBases(file)
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if fn, ok := info.Defs[fd.Name].(*types.Func); ok {
+				decls[fn] = namedDecl{decl: fd, imports: imports}
+			}
+		}
+	}
+
+	for _, file := range files {
+		filename := fset.Position(file.Pos()).Filename
+		rel, relErr := filepath.Rel(root, filename)
+		if relErr != nil || strings.HasPrefix(rel, "..") {
+			continue // outside the audited root (should not happen for collected modules)
+		}
+		rel = filepath.ToSlash(rel)
+		comments := commentLines(fset, file)
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				out = append(out, typedAssign(info, fset, x, rel, comments)...)
+			case *ast.FuncType:
+				out = append(out, typedFields(info, fset, x.Params, rel, "parameter")...)
+				out = append(out, typedFields(info, fset, x.Results, rel, "result")...)
+			case *ast.FuncDecl:
+				out = append(out, typedFields(info, fset, x.Recv, rel, "receiver")...)
+			case *ast.GoStmt:
+				id, ok := x.Call.Fun.(*ast.Ident)
+				if !ok {
+					break
+				}
+				fn, ok := info.Uses[id].(*types.Func)
+				if !ok {
+					break
+				}
+				named, ok := decls[fn]
+				if !ok {
+					break // cross-package or method value: documented skip
+				}
+				v := &visitor{imports: named.imports}
+				if v.hasInfiniteLoopWithoutExit(named.decl.Body) {
+					out = append(out, Finding{
+						Rule: "GOROUTINE_NO_STOP", Severity: SevError, File: rel,
+						Line:    fset.Position(x.Pos()).Line,
+						Message: "goroutine runs an infinite loop with no ctx.Done()/done channel/return; it can never stop",
+					})
 				}
 			}
-			rel = filepath.ToSlash(rel)
-			comments := commentLines(fset, file)
-			ast.Inspect(file, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.AssignStmt:
-					out = append(out, typedAssign(info, fset, x, rel, comments)...)
-				case *ast.FuncType:
-					out = append(out, typedFields(info, fset, x.Params, rel, "parameter")...)
-					out = append(out, typedFields(info, fset, x.Results, rel, "result")...)
-				case *ast.FuncDecl:
-					out = append(out, typedFields(info, fset, x.Recv, rel, "receiver")...)
-				}
-				return true
-			})
-		}
+			return true
+		})
 	}
 	return out, nil
 }

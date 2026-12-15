@@ -178,3 +178,147 @@ func TestDoctorToolchainTooOld(t *testing.T) {
 		t.Fatalf("missing TOOLCHAIN_TOO_OLD: %+v", rep.Issues)
 	}
 }
+
+// stubDoctorTools puts a fake binary for every known tool on PATH.
+// The named tool ("" for none) exits 1 silently, like a broken shim.
+func stubDoctorTools(t *testing.T, broken string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, tool := range toolList {
+		body := "#!/bin/sh\necho \"" + tool.Name + " version 1.0.0\"\n"
+		switch tool.Name {
+		case broken:
+			body = "#!/bin/sh\nexit 1\n"
+		case "go":
+			body = "#!/bin/sh\ncase \"$1\" in\nversion) echo \"go version go1.24.0\" ;;\nenv) echo \"\" ;;\nesac\n"
+		}
+		if err := os.WriteFile(filepath.Join(bin, tool.Name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+}
+
+func TestDoctorToolNotRunnable(t *testing.T) {
+	stubDoctorTools(t, "govulncheck")
+	rep := Run(t.TempDir())
+	found := false
+	for _, i := range rep.Issues {
+		if i.Code == "TOOL_NOT_RUNNABLE" && strings.Contains(i.Message, "govulncheck") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want TOOL_NOT_RUNNABLE for broken govulncheck stub, got %+v", rep.Issues)
+	}
+	for _, tool := range rep.Tools {
+		if tool.Name == "govulncheck" && (!tool.Found || tool.Version != "") {
+			t.Fatalf("broken tool must be Found with empty Version, got %+v", tool)
+		}
+	}
+}
+
+func TestDoctorBrokenGoTool(t *testing.T) {
+	stubDoctorTools(t, "go")
+	rep := Run(t.TempDir())
+	found := false
+	for _, i := range rep.Issues {
+		if i.Code == "TOOL_NOT_RUNNABLE" && strings.Contains(i.Message, "go found on PATH") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want TOOL_NOT_RUNNABLE for broken go, got %+v", rep.Issues)
+	}
+	for _, tool := range rep.Tools {
+		if tool.Name == "go" && (!tool.Found || tool.Runnable) {
+			t.Fatalf("broken go must be Found but not Runnable, got %+v", tool)
+		}
+	}
+}
+
+func TestDoctorConfigAtWorkspaceRoot(t *testing.T) {
+	isolateCaches(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.work"), []byte("go 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgDir := filepath.Join(dir, ".gorail")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "project.json"), []byte("{not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep := Run(dir)
+	found := false
+	for _, i := range rep.Issues {
+		if i.Code == "INVALID_PROJECT_CONFIG" && strings.Contains(i.Message, "cannot parse") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want INVALID_PROJECT_CONFIG at workspace root, got %+v", rep.Issues)
+	}
+}
+
+func TestDoctorConfigReadError(t *testing.T) {
+	isolateCaches(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// project.json as a directory: exists, but cannot be read as a file.
+	if err := os.MkdirAll(filepath.Join(dir, ".gorail", "project.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rep := Run(dir)
+	found := false
+	for _, i := range rep.Issues {
+		if i.Code == "INVALID_PROJECT_CONFIG" && strings.Contains(i.Message, "cannot read") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want INVALID_PROJECT_CONFIG cannot-read, got %+v", rep.Issues)
+	}
+}
+
+func TestDoctorInvalidProjectConfig(t *testing.T) {
+	cases := []struct{ name, config, want string }{
+		{"malformed", "{not json\n", "cannot parse"},
+		{"waiver-no-reason", "{\"waivers\":[{\"rule\":\"PROD_PANIC\"}]}\n", "reason is required"},
+		{"protected-override", "{\"rules\":{\"TLS_INSECURE\":\"off\"}}\n", "protected"},
+		{"waiver-unknown-rule", "{\"waivers\":[{\"rule\":\"PROD_PANCS\",\"reason\":\"typo\"}]}\n", "unknown rule"},
+		{"severity-bogus", "{\"rules\":{\"PROD_PANIC\":\"blocking\"}}\n", "invalid severity"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateCaches(t)
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.24\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfgDir := filepath.Join(dir, ".gorail")
+			if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfgDir, "project.json"), []byte(tc.config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rep := Run(dir)
+			found := false
+			for _, i := range rep.Issues {
+				if i.Code == "INVALID_PROJECT_CONFIG" && strings.Contains(i.Message, tc.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("want INVALID_PROJECT_CONFIG containing %q, got %+v", tc.want, rep.Issues)
+			}
+			if rep.ExitCode != 0 {
+				t.Fatalf("config warnings must not block doctor, exit=%d", rep.ExitCode)
+			}
+		})
+	}
+}

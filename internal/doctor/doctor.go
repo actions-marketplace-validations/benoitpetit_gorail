@@ -2,7 +2,9 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -10,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/benoitpetit/gorail/internal/audit"
 )
 
 // Tool describes one optional or required binary.
@@ -17,6 +21,7 @@ type Tool struct {
 	Name        string `json:"name"`
 	Required    bool   `json:"required"`
 	Found       bool   `json:"found"`
+	Runnable    bool   `json:"runnable"`
 	Version     string `json:"version,omitempty"`
 	Purpose     string `json:"purpose"`
 	InstallHint string `json:"install_hint,omitempty"`
@@ -64,11 +69,23 @@ func Run(cwd string) *Report {
 	for _, t := range toolList {
 		_, lookErr := exec.LookPath(t.Name)
 		t.Found = lookErr == nil
-		if t.Found {
-			t.InstallHint = ""
-		}
 		if t.Found && t.Name == "go" {
-			t.Version = goOut("version")
+			if v, err := goVersion(); err != nil {
+				r.add("TOOL_NOT_RUNNABLE", false, "go found on PATH but runnable probe failed: "+err.Error())
+			} else {
+				t.Version = v
+				t.Runnable = true
+			}
+		} else if t.Found {
+			if version, probeErr := probeTool(t.Name); probeErr != nil {
+				r.add("TOOL_NOT_RUNNABLE", false, t.Name+" found on PATH but runnable probe failed: "+probeErr.Error())
+			} else {
+				t.Version = version
+				t.Runnable = true
+			}
+		}
+		if t.Runnable {
+			t.InstallHint = ""
 		}
 		r.Tools = append(r.Tools, t)
 		if t.Required && !t.Found {
@@ -106,6 +123,7 @@ func (r *Report) add(code string, blocking bool, msg string) {
 }
 
 func (r *Report) checkProject(cwd string) {
+	r.checkGorailConfig(cwd)
 	if !r.Project["go.mod"] {
 		r.add("NO_GO_MOD", false, "no go.mod in "+cwd+"; run `gorail new` or `go mod init`")
 		return
@@ -127,9 +145,80 @@ func (r *Report) checkProject(cwd string) {
 	if !r.Project[".golangci.yml"] {
 		r.add("NO_GOLANGCI_CONFIG", false, "no .golangci.yml; run `gorail init --apply`")
 	}
+}
+
+// checkGorailConfig validates .gorail/project.json independently of the
+// go.mod checks: a workspace root has no go.mod but its config still
+// matters, and read failures must be reported, not dropped.
+func (r *Report) checkGorailConfig(cwd string) {
 	if !r.Project[".gorail/project.json"] {
 		r.add("NO_GORAIL_CONFIG", false, "no .gorail/project.json; run `gorail init --apply`")
+		return
 	}
+	data, err := os.ReadFile(filepath.Join(cwd, ".gorail", "project.json"))
+	if err != nil {
+		r.add("INVALID_PROJECT_CONFIG", false, "cannot read .gorail/project.json: "+err.Error())
+		return
+	}
+	_, warns := audit.ParseProjectConfig(data)
+	for _, w := range warns {
+		r.add("INVALID_PROJECT_CONFIG", false, w)
+	}
+}
+
+// versionProbeArgs are the runnable probes for tools that reject
+// --version (verified against the real binaries): usage (-h) or -v
+// proves the binary executes; only --version probes yield a version.
+var versionProbeArgs = map[string][]string{
+	"gofmt":     {"-h"},
+	"goimports": {"-h"},
+	"gow":       {"-h"},
+	"air":       {"-v"},
+}
+
+// probeTool runs a cheap runnable probe for name. It returns the version
+// string for --version probes, "" for usage probes, and an error when the
+// binary cannot execute (broken shim, crash, timeout). Exit code 2 with
+// usage output counts as runnable: that is how goimports answers -h.
+func probeTool(name string) (string, error) {
+	args, usageProbe := versionProbeArgs[name]
+	if !usageProbe {
+		args = []string{"--version"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 && strings.Contains(strings.ToLower(buf.String()), "usage") {
+			return "", nil
+		}
+		return "", err
+	}
+	if usageProbe {
+		return "", nil
+	}
+	lines := strings.Split(buf.String(), "\n")
+	pick := ""
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if pick == "" {
+			pick = line
+		}
+		if strings.Contains(strings.ToLower(line), "version") {
+			pick = line
+			break
+		}
+	}
+	if runes := []rune(pick); len(runes) > 120 {
+		pick = string(runes[:120])
+	}
+	return pick, nil
 }
 
 func goDirective(cwd string) string {
@@ -173,8 +262,22 @@ func parts(v string) []int {
 	return out
 }
 
+// goVersion runs `go version` with a short bound so a hanging shim
+// cannot hang doctor.
+func goVersion() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", "version").Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 func goOut(args ...string) string {
-	out, err := exec.CommandContext(context.Background(), "go", args...).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "go", args...).Output()
 	if err != nil {
 		return ""
 	}

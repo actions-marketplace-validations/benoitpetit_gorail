@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,11 @@ func project(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A module with no Go files now fails audit (no scannable files);
+	// gate fixtures must be real modules.
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -194,6 +200,9 @@ func writeWorkspace(t *testing.T, modules ...string) string {
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/"+m+"\n\ngo 1.23\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte("package "+m+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return root
 }
@@ -326,5 +335,17 @@ exit 0
 	s := tidyStep(project(t), time.Second)
 	if s.Status != Fail {
 		t.Fatalf("want fail on Go 1.23, got %+v", s)
+	}
+}
+
+func TestGateAuditStepCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := auditStep(ctx, project(t), false, time.Second)
+	if s.Status != Fail {
+		t.Fatalf("want fail on canceled context, got %+v", s)
+	}
+	if !strings.Contains(s.Output, "timed out") {
+		t.Fatalf("want timed out output, got %q", s.Output)
 	}
 }

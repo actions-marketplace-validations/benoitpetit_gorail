@@ -2,6 +2,7 @@
 package audit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -58,17 +60,21 @@ type Report struct {
 	Blocking bool   `json:"blocking"`
 	// ConfigWarnings lists project.json entries that were ignored (missing
 	// reason, protected rule, malformed file). They never silence a finding.
-	ConfigWarnings []string  `json:"config_warnings,omitempty"`
-	Findings       []Finding `json:"findings"`
+	ConfigWarnings []string `json:"config_warnings,omitempty"`
+	// TypedError reports a typed-pass load failure. AST findings are still
+	// complete; the failure blocks like an error finding.
+	TypedError string    `json:"typed_error,omitempty"`
+	Findings   []Finding `json:"findings"`
 }
 
 // Options control a run.
 type Options struct {
 	CWD     string
-	Strict  bool     // warnings also block
-	Style   bool     // enable style-only rules such as ANY_DENSITY
-	Typed   bool     // add type-aware checks (loads packages)
-	Exclude []string // slash-separated path prefixes (relative to CWD) to skip
+	Strict  bool            // warnings also block
+	Style   bool            // enable style-only rules such as ANY_DENSITY
+	Typed   bool            // add type-aware checks (loads packages)
+	Exclude []string        // slash-separated path prefixes (relative to CWD) to skip
+	Ctx     context.Context //nolint:containedctx // per-call config consumed synchronously by Run; nil means Background
 }
 
 // RuleDoc describes a rule for --list-rules.
@@ -105,6 +111,7 @@ var Rules = []RuleDoc{
 	{"NOLINT_NO_REASON", SevWarn, "//nolint without an explanation"},
 	{"LOOPVAR_CAPTURE", SevWarn, "closure captures loop variable and go.mod go < 1.22"},
 	{"REPLACE_DIRECTIVE", SevWarn, "replace directive in go.mod"},
+	{"TYPED_LOAD", SevError, "typed pass could not load packages (see typed_error); AST findings are unaffected"},
 }
 
 var skipDirs = map[string]bool{
@@ -117,15 +124,23 @@ func Run(opts Options) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve cwd: %w", err)
 	}
+	ctx := opts.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cfg, configWarnings := loadConfig(root)
-	cfg, sanitizedWarnings := sanitizeConfig(cfg)
-	configWarnings = append(configWarnings, sanitizedWarnings...)
 	rep := &Report{CWD: root, Findings: []Finding{}, ConfigWarnings: configWarnings}
 	var all []Finding
 
-	ignored := gitignoredDirs(root)
+	ignored := gitignorePatterns(root)
 	mods := collectModules(root, opts.Exclude, ignored)
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		if err != nil {
 			return err
 		}
@@ -138,7 +153,7 @@ func Run(opts Options) (*Report, error) {
 				relDir = path
 			}
 			relDir = filepath.ToSlash(relDir)
-			if skipDirs[d.Name()] || ignored[d.Name()] || excluded(opts.Exclude, relDir) {
+			if skipDirs[d.Name()] || gitignoredDir(ignored, relDir) || excluded(opts.Exclude, relDir) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -162,10 +177,13 @@ func Run(opts Options) (*Report, error) {
 		return nil, fmt.Errorf("walk %s: %w", root, walkErr)
 	}
 	all = append(all, auditGoMods(root, mods)...)
+	if rep.Files == 0 && !hasRule(all, "PARSE_ERROR") {
+		return nil, fmt.Errorf("no scannable Go files found under %s (check --cwd)", root)
+	}
 	if opts.Typed {
-		typed, typedErr := typedFindings(root)
+		typed, typedErr := typedFindings(ctx, root, opts.Exclude)
 		if typedErr != nil {
-			return nil, typedErr
+			rep.TypedError = typedErr.Error()
 		}
 		seen := make(map[string]bool, len(all))
 		for _, f := range all {
@@ -206,8 +224,12 @@ func Run(opts Options) (*Report, error) {
 		}
 		return a.Line < b.Line
 	})
-	rep.Score = max(0, 100-rep.Errors*8-rep.Warnings*2)
-	rep.Blocking = rep.Errors > 0 || (opts.Strict && rep.Warnings > 0)
+	score := 100 - rep.Errors*8 - rep.Warnings*2
+	if rep.TypedError != "" {
+		score -= 8 // a typed load failure deducts like one error
+	}
+	rep.Score = max(0, score)
+	rep.Blocking = rep.Errors > 0 || rep.TypedError != "" || (opts.Strict && rep.Warnings > 0)
 	return rep, nil
 }
 
@@ -218,7 +240,7 @@ type moduleInfo struct {
 
 // collectModules finds every go.mod (root included) so each file is judged
 // against its own module's Go version.
-func collectModules(root string, exclude []string, ignored map[string]bool) []moduleInfo {
+func collectModules(root string, exclude []string, ignored []ignorePattern) []moduleInfo {
 	var mods []moduleInfo
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -232,7 +254,7 @@ func collectModules(root string, exclude []string, ignored map[string]bool) []mo
 			if relErr != nil {
 				rel = path
 			}
-			if skipDirs[d.Name()] || ignored[d.Name()] || excluded(exclude, filepath.ToSlash(rel)) {
+			if skipDirs[d.Name()] || gitignoredDir(ignored, filepath.ToSlash(rel)) || excluded(exclude, filepath.ToSlash(rel)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -263,6 +285,16 @@ func minorFor(dir string, mods []moduleInfo) int {
 	return minor
 }
 
+// hasRule reports whether any finding carries the given rule ID.
+func hasRule(findings []Finding, rule string) bool {
+	for _, f := range findings {
+		if f.Rule == rule {
+			return true
+		}
+	}
+	return false
+}
+
 // excluded reports whether rel (a slash path) is at or below any exclude prefix.
 func excluded(prefixes []string, rel string) bool {
 	for _, p := range prefixes {
@@ -274,32 +306,82 @@ func excluded(prefixes []string, rel string) bool {
 	return false
 }
 
-// gitignoredDirs returns plain directory names ("build/", "tmp") from the root
-// .gitignore; patterns with wildcards or slashes in the middle are ignored.
-func gitignoredDirs(root string) map[string]bool {
-	m := map[string]bool{}
+// ignorePattern is one directory pattern from the root .gitignore.
+// Anchored patterns (leading "/") match only at the root; others match
+// a path segment at any depth. Wildcard and negation patterns are not
+// interpreted (documented limitation).
+type ignorePattern struct {
+	pattern  string
+	anchored bool
+}
+
+// gitignorePatterns reads the root .gitignore into directory patterns.
+func gitignorePatterns(root string) []ignorePattern {
 	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
-		return m
+		return nil
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	return parseGitignore(string(data))
+}
+
+func parseGitignore(content string) []ignorePattern {
+	var out []ignorePattern
+	for _, line := range strings.Split(content, "\n") {
 		l := strings.TrimSpace(line)
 		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "!") {
 			continue
 		}
+		anchored := strings.HasPrefix(l, "/")
 		l = strings.Trim(l, "/")
-		if l == "" || strings.ContainsAny(l, "*?[/.") {
+		if l == "" || strings.ContainsAny(l, "*?[") {
 			continue
 		}
-		m[l] = true
+		out = append(out, ignorePattern{pattern: l, anchored: anchored})
 	}
-	return m
+	return out
+}
+
+// gitignoredDir reports whether the root-relative slash path relSlash
+// (a directory) is matched by any pattern.
+func gitignoredDir(patterns []ignorePattern, relSlash string) bool {
+	if relSlash == "" || relSlash == "." {
+		return false
+	}
+	segments := strings.Split(relSlash, "/")
+	for _, p := range patterns {
+		if p.anchored {
+			if relSlash == p.pattern || strings.HasPrefix(relSlash, p.pattern+"/") {
+				return true
+			}
+			continue
+		}
+		for _, seg := range segments {
+			if seg == p.pattern {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // protectedRules cannot be silenced from project.json: waiving or
 // downgrading them would let a project file turn off a security gate.
 var protectedRules = map[string]bool{
 	"TLS_INSECURE": true,
+}
+
+// isKnownRule reports whether id names a configurable rule. PARSE_ERROR
+// is emitted but not listed in Rules; it stays configurable as before.
+func isKnownRule(id string) bool {
+	if id == "PARSE_ERROR" {
+		return true
+	}
+	for _, r := range Rules {
+		if r.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // sanitizeConfig drops invalid waivers and protected-rule overrides, and
@@ -320,6 +402,10 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 			warns = append(warns, fmt.Sprintf("waiver %q: rule is protected and cannot be waived, ignored", w.Rule))
 			continue
 		}
+		if !isKnownRule(w.Rule) {
+			warns = append(warns, fmt.Sprintf("waiver %q (%s): unknown rule, ignored", w.Rule, w.Path))
+			continue
+		}
 		result.Waivers = append(result.Waivers, w)
 	}
 	for rule, sev := range cfg.Rules {
@@ -329,9 +415,28 @@ func sanitizeConfig(cfg ProjectConfig) (result ProjectConfig, warns []string) {
 			}
 			continue
 		}
-		result.Rules[rule] = sev
+		if !isKnownRule(rule) {
+			warns = append(warns, fmt.Sprintf("rule %q: unknown rule, ignored", rule))
+			continue
+		}
+		switch sev {
+		case "error", "warn", "off":
+			result.Rules[rule] = sev
+		default:
+			warns = append(warns, fmt.Sprintf("rule %q: invalid severity %q (want error|warn|off), ignored", rule, sev))
+		}
 	}
 	return result, warns
+}
+
+// ParseProjectConfig parses .gorail/project.json contents and sanitizes
+// them, returning one warning per ignored entry. A malformed file keeps
+// the defaults so underlying findings stay visible.
+func ParseProjectConfig(data []byte) (cfg ProjectConfig, warns []string) {
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return ProjectConfig{}, []string{"cannot parse .gorail/project.json: " + err.Error()}
+	}
+	return sanitizeConfig(cfg)
 }
 
 func loadConfig(root string) (cfg ProjectConfig, warns []string) {
@@ -342,12 +447,7 @@ func loadConfig(root string) (cfg ProjectConfig, warns []string) {
 		}
 		return cfg, []string{"cannot read .gorail/project.json: " + err.Error()}
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		// A malformed config must not silently disable waivers: report it and
-		// keep the defaults, so the underlying findings stay visible.
-		return ProjectConfig{}, []string{"cannot parse .gorail/project.json: " + err.Error()}
-	}
-	return cfg, nil
+	return ParseProjectConfig(data)
 }
 
 func waived(cfg ProjectConfig, f Finding) bool {
@@ -412,8 +512,9 @@ func auditFile(path, rel string, goMinor int, style bool) ([]Finding, bool) {
 	}
 	v := &visitor{
 		fset: fset, rel: rel, goMinor: goMinor, style: style, commentLines: commentLines(fset, file),
-		isTest: strings.HasSuffix(rel, "_test.go"),
-		isMain: file.Name.Name == "main",
+		isTest:  strings.HasSuffix(rel, "_test.go"),
+		isMain:  file.Name.Name == "main",
+		imports: importBases(file),
 	}
 	v.scanComments(file)
 	if v.isTest {
@@ -438,6 +539,42 @@ type visitor struct {
 	out      []Finding
 	// commentLines holds the comment text per line; a documented discard needs a reason.
 	commentLines map[int]string
+	// imports maps a local package name to the base of its import path,
+	// so aliased imports (s "sync") resolve to the canonical package.
+	imports map[string]string
+	// bodyVars tracks, per enclosing function, variables assigned from a
+	// .Body selector so io.ReadAll(b) is recognized like io.ReadAll(r.Body).
+	bodyVars map[ast.Node]map[string]bool
+}
+
+// importBases maps each local import name in file to the base of its
+// import path. Blank and dot imports are skipped (unresolved).
+func importBases(file *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, imp := range file.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		local := path.Base(p)
+		if imp.Name != nil {
+			local = imp.Name.Name
+			if local == "_" || local == "." {
+				continue
+			}
+		}
+		out[local] = path.Base(p)
+	}
+	return out
+}
+
+// pkgName resolves a syntactic package identifier to its import base
+// (s -> sync), falling back to the identifier itself when unknown.
+func (v *visitor) pkgName(local string) string {
+	if base, ok := v.imports[local]; ok {
+		return base
+	}
+	return local
 }
 
 func commentLines(fset *token.FileSet, file *ast.File) map[int]string {
@@ -479,6 +616,8 @@ func (v *visitor) visit(n ast.Node) bool {
 		v.checkCall(node)
 	case *ast.AssignStmt:
 		v.checkAssign(node)
+	case *ast.ValueSpec:
+		v.trackBodyValueSpec(node)
 	case *ast.GoStmt:
 		v.checkGo(node)
 	case *ast.ForStmt:
@@ -506,6 +645,7 @@ func (v *visitor) visit(n ast.Node) bool {
 
 func (v *visitor) checkCall(c *ast.CallExpr) {
 	pkg, name := callName(c)
+	pkg = v.pkgName(pkg)
 	switch {
 	case pkg == "" && name == "panic":
 		if !v.isMain && !v.inMustFunc() {
@@ -527,12 +667,19 @@ func (v *visitor) checkCall(c *ast.CallExpr) {
 		v.add("HTTP_NO_TIMEOUT", SevWarn, v.line(c), "http."+name+" uses the default client with no timeout; use an http.Client with a Timeout")
 	case pkg == "errors" && name == "New" && len(c.Args) == 1:
 		if inner, ok := c.Args[0].(*ast.CallExpr); ok {
-			if ipkg, iname := callName(inner); ipkg == "fmt" && iname == "Sprintf" {
+			if ipkg, iname := callName(inner); v.pkgName(ipkg) == "fmt" && iname == "Sprintf" {
 				v.add("ERROR_NEW_SPRINTF", SevWarn, v.line(c), "errors.New(fmt.Sprintf(...)) loses %w; use fmt.Errorf")
 			}
 		}
 	case pkg == "io" && name == "ReadAll" && len(c.Args) == 1:
-		if sel, ok := c.Args[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "Body" {
+		isBody := false
+		switch arg := c.Args[0].(type) {
+		case *ast.SelectorExpr:
+			isBody = arg.Sel.Name == "Body"
+		case *ast.Ident:
+			isBody = v.bodyVars[v.enclosingFunc()][arg.Name]
+		}
+		if isBody {
 			v.add("READALL_BODY", SevWarn, v.line(c), "reading a body unbounded; cap it with http.MaxBytesReader or io.LimitReader")
 		}
 	case pkg == "fmt" && strings.HasPrefix(name, "Print"):

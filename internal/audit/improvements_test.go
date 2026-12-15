@@ -1,6 +1,9 @@
 package audit
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func severityByRule(r *Report) map[string]Severity {
 	m := map[string]Severity{}
@@ -543,6 +546,94 @@ func F(f *os.File) ([]byte, error) { return io.ReadAll(f) }
 `)
 	if got := rules(mustRun(t, Options{CWD: dir})); got["READALL_BODY"] != 0 {
 		t.Fatalf("a file read is not a body, got %v", got)
+	}
+}
+
+func TestReadAllBodyViaVariable(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc G(r *http.Request) {\n\tvar b io.Reader = r.Body\n\t_, _ = io.ReadAll(b)\n}\n")
+	if got := rules(mustRun(t, Options{CWD: dir})); got["READALL_BODY"] != 1 {
+		t.Fatalf("want READALL_BODY for body held in a variable, got %v", got)
+	}
+}
+
+func TestReadAllBodyVariableScope(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+	write(t, dir, "x.go", "package x\n\nimport (\n\t\"io\"\n\t\"net/http\"\n)\n\nfunc G(r *http.Request) io.Reader {\n\tvar b io.Reader = r.Body\n\treturn b\n}\n\nfunc H(b io.Reader) {\n\tc := b\n\t_, _ = io.ReadAll(c)\n}\n")
+	if got := rules(mustRun(t, Options{CWD: dir})); got["READALL_BODY"] != 0 {
+		t.Fatalf("want no READALL_BODY outside the assigning function, got %v", got)
+	}
+}
+
+func TestSanitizeConfigUnknownEntries(t *testing.T) {
+	cases := []struct{ name, config, want string }{
+		{"waiver-unknown-rule", "{\"waivers\":[{\"rule\":\"PROD_PANCS\",\"path\":\"x.go\",\"reason\":\"typo\"}]}\n", "unknown rule"},
+		{"rules-unknown-rule", "{\"rules\":{\"PROD_PANCS\":\"off\"}}\n", "unknown rule"},
+		{"severity-bogus", "{\"rules\":{\"PROD_PANIC\":\"blocking\"}}\n", "invalid severity"},
+		{"severity-uppercase", "{\"rules\":{\"PROD_PANIC\":\"WARN\"}}\n", "invalid severity"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "go.mod", "module example.com/x\n\ngo 1.24\n")
+			write(t, dir, "x.go", "package x\n\nfunc F() { panic(\"x\") }\n")
+			write(t, dir, ".gorail/project.json", tc.config)
+			rep := mustRun(t, Options{CWD: dir})
+			joined := strings.Join(rep.ConfigWarnings, "\n")
+			if !strings.Contains(joined, tc.want) {
+				t.Fatalf("want config warning containing %q, got %v", tc.want, rep.ConfigWarnings)
+			}
+			if got := severityByRule(rep)["PROD_PANIC"]; got != SevError {
+				t.Fatalf("want PROD_PANIC still error, got %q (%+v)", got, rep.Findings)
+			}
+		})
+	}
+}
+
+func TestSARIFTypedError(t *testing.T) {
+	rep := &Report{
+		TypedError: "typed load: boom",
+		Findings:   []Finding{{Rule: "PROD_PANIC", Severity: SevError, File: "x.go", Line: 3, Message: "panic"}},
+	}
+	doc := ToSARIF(rep)
+	runs, ok := doc["runs"].([]any)
+	if !ok || len(runs) != 1 {
+		t.Fatalf("want one run, got %v", doc["runs"])
+	}
+	runMap, ok := runs[0].(map[string]any)
+	if !ok {
+		t.Fatalf("run is not an object: %v", runs[0])
+	}
+	results, _ := runMap["results"].([]any)
+	foundResult := false
+	for _, raw := range results {
+		if res, ok := raw.(map[string]any); ok && res["ruleId"] == "TYPED_LOAD" {
+			foundResult = true
+		}
+	}
+	if !foundResult {
+		t.Fatalf("want TYPED_LOAD result in SARIF, got %v", results)
+	}
+	tool, _ := runMap["tool"].(map[string]any)
+	driver, _ := tool["driver"].(map[string]any)
+	rulesList, _ := driver["rules"].([]any)
+	foundRule := false
+	for _, raw := range rulesList {
+		if rule, ok := raw.(map[string]any); ok && rule["id"] == "TYPED_LOAD" {
+			foundRule = true
+		}
+	}
+	if !foundRule {
+		t.Fatalf("want TYPED_LOAD rule descriptor, got %v", rulesList)
+	}
+}
+
+func TestHasInfiniteLoopNilBody(t *testing.T) {
+	v := &visitor{}
+	if v.hasInfiniteLoopWithoutExit(nil) {
+		t.Fatal("nil body must not be reported as an infinite loop")
 	}
 }
 

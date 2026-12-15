@@ -27,6 +27,27 @@ func ToSARIF(r *Report) map[string]any {
 		})
 	}
 
+	if r.TypedError != "" {
+		seen["TYPED_LOAD"] = true
+		uri := "."
+		if len(r.Findings) > 0 {
+			uri = r.Findings[0].File
+		}
+		results = append(results, map[string]any{
+			"ruleId": "TYPED_LOAD",
+			"level":  "error",
+			"message": map[string]any{
+				"text": r.TypedError,
+			},
+			"locations": []any{map[string]any{
+				"physicalLocation": map[string]any{
+					"artifactLocation": map[string]any{"uri": uri},
+					"region":           map[string]any{"startLine": 1},
+				},
+			}},
+		})
+	}
+
 	summaries := map[string]string{}
 	for _, d := range Rules {
 		summaries[d.ID] = d.Summary
@@ -48,18 +69,22 @@ func ToSARIF(r *Report) map[string]any {
 		})
 	}
 
+	run := map[string]any{
+		"tool": map[string]any{
+			"driver": map[string]any{
+				"name":           "gorail",
+				"informationUri": "https://github.com/benoitpetit/gorail",
+				"rules":          ruleDocs,
+			},
+		},
+		"results": results,
+	}
+	if r.TypedError != "" {
+		run["properties"] = map[string]any{"typed_error": r.TypedError}
+	}
 	return map[string]any{
 		"$schema": "https://json.schemastore.org/sarif-2.1.0.json",
 		"version": "2.1.0",
-		"runs": []any{map[string]any{
-			"tool": map[string]any{
-				"driver": map[string]any{
-					"name":           "gorail",
-					"informationUri": "https://github.com/benoitpetit/gorail",
-					"rules":          ruleDocs,
-				},
-			},
-			"results": results,
-		}},
+		"runs":    []any{run},
 	}
 }

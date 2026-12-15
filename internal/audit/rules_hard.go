@@ -9,14 +9,14 @@ import (
 func (v *visitor) checkFuncDecl(fd *ast.FuncDecl) {
 	if fd.Recv != nil {
 		for _, r := range fd.Recv.List {
-			if isLockType(r.Type) {
+			if v.isLockType(r.Type) {
 				v.add("MUTEX_COPY", SevError, v.line(fd), "sync type used as a value receiver; use a pointer receiver")
 			}
 		}
 	}
 	v.checkParams(fd.Type)
 	v.checkResults(fd.Type)
-	if fd.Name.Name == "init" && fd.Recv == nil && !v.isMain && initHasSideEffect(fd.Body) {
+	if fd.Name.Name == "init" && fd.Recv == nil && !v.isMain && v.initHasSideEffect(fd.Body) {
 		v.add("INIT_SIDE_EFFECT", SevWarn, v.line(fd), "init() has a side effect; only registration belongs there, wire the rest in main")
 	}
 }
@@ -27,7 +27,7 @@ func (v *visitor) checkResults(ft *ast.FuncType) {
 		return
 	}
 	for _, p := range ft.Results.List {
-		if isLockType(p.Type) {
+		if v.isLockType(p.Type) {
 			v.add("MUTEX_COPY", SevError, v.fset.Position(p.Pos()).Line, "sync type returned by value; return a pointer")
 		}
 	}
@@ -35,7 +35,7 @@ func (v *visitor) checkResults(ft *ast.FuncType) {
 
 // checkCompositeLit flags a tls.Config that turns certificate verification off.
 func (v *visitor) checkCompositeLit(lit *ast.CompositeLit) {
-	if !isSelector(lit.Type, "tls", "Config") {
+	if !v.isPkgSelector(lit.Type, "tls", "Config") {
 		return
 	}
 	for _, elt := range lit.Elts {
@@ -55,7 +55,7 @@ func (v *visitor) checkCompositeLit(lit *ast.CompositeLit) {
 
 // initHasSideEffect reports a call (or goroutine) in init that is not a
 // registration. Registration is how init stays predictable.
-func initHasSideEffect(body *ast.BlockStmt) bool {
+func (v *visitor) initHasSideEffect(body *ast.BlockStmt) bool {
 	if body == nil {
 		return false
 	}
@@ -68,7 +68,7 @@ func initHasSideEffect(body *ast.BlockStmt) bool {
 		case *ast.GoStmt:
 			found = true
 		case *ast.CallExpr:
-			if pkg, name := callName(x); !registrationCall(pkg, name) {
+			if pkg, name := callName(x); !registrationCall(v.pkgName(pkg), name) {
 				found = true
 			}
 		}
@@ -101,22 +101,22 @@ func (v *visitor) checkParams(ft *ast.FuncType) {
 		return
 	}
 	for i, p := range ft.Params.List {
-		if isLockType(p.Type) {
+		if v.isLockType(p.Type) {
 			v.add("MUTEX_COPY", SevError, v.fset.Position(p.Pos()).Line, "sync type passed by value; pass a pointer")
 		}
-		if isSelector(p.Type, "context", "Context") && i != 0 {
+		if v.isPkgSelector(p.Type, "context", "Context") && i != 0 {
 			v.add("CTX_NOT_FIRST", SevWarn, v.fset.Position(p.Pos()).Line, "context.Context should be the first parameter")
 		}
 	}
 }
 
-func isLockType(e ast.Expr) bool {
+func (v *visitor) isLockType(e ast.Expr) bool {
 	sel, ok := e.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	id, ok := sel.X.(*ast.Ident)
-	if !ok || id.Name != "sync" {
+	if !ok || v.pkgName(id.Name) != "sync" {
 		return false
 	}
 	switch sel.Sel.Name {

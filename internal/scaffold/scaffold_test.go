@@ -1,13 +1,60 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/benoitpetit/gorail/skills"
 )
+
+func TestScaffoldFileOrderDeterministic(t *testing.T) {
+	dir := t.TempDir()
+	rep, err := Run(Options{Kind: "lib", Name: "demo", Parent: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"README.md", "demo.go", "demo_test.go", "go.mod",
+		".golangci.yml", "justfile", ".gitignore", ".github/workflows/ci.yml", ".gorail/project.json"}
+	if !slices.Equal(rep.Files, want) {
+		t.Fatalf("want %v\ngot  %v", want, rep.Files)
+	}
+}
+
+// TestGeneratedCIPinsMatchRepoCI keeps the generated-project CI template
+// from drifting behind this repo's own workflow pins.
+func TestGeneratedCIPinsMatchRepoCI(t *testing.T) {
+	asset, err := fs.ReadFile(skills.FS, skills.Root+"/assets/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := map[string]*regexp.Regexp{
+		"checkout":      regexp.MustCompile(`actions/checkout@v(\d+)`),
+		"setup-go":      regexp.MustCompile(`actions/setup-go@v(\d+)`),
+		"golangci-lint": regexp.MustCompile(`golangci-lint@v([0-9.]+)`),
+	}
+	for name, re := range pins {
+		a := re.FindSubmatch(asset)
+		r := re.FindSubmatch(repo)
+		if a == nil || r == nil {
+			t.Fatalf("%s pin not found (asset %v, repo %v)", name, a != nil, r != nil)
+		}
+		if !bytes.Equal(a[1], r[1]) {
+			t.Errorf("%s pin drift: generated asset v%s != repo CI v%s", name, a[1], r[1])
+		}
+	}
+}
 
 func TestKindsCreateExpectedTrees(t *testing.T) {
 	for _, kind := range Kinds {
