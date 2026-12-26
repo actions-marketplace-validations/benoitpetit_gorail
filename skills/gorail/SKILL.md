@@ -1,6 +1,7 @@
 ---
 name: gorail
 description: "Use when doing Go work with an AI agent: writing or reviewing Go code, starting a Go project, porting code to Go, or verifying a change before claiming it is done. Covers dropped errors, leaked goroutines, copied locks, lost context, cache growth and honest test gates."
+license: MIT
 ---
 
 # gorail
@@ -68,9 +69,9 @@ acceptance you must state in your report.
   [idiomatic-and-lints](references/idiomatic-and-lints.md#what-the-built-in-audit-does-not-cover).
 - A heuristic rule must not claim type information it does not have: flag a
   blank discard only for known fallible functions or known error-returning
-  methods, and leave the rest to the typed pass. Test both directions — a pure
-  call that must not fire and a known fallible call that must — or a one-way
-  test lets false positives or false negatives survive.
+  methods, and leave the rest to the typed pass. Test both directions: a pure
+  call that must not fire and a known fallible call that must. A one-way test
+  lets false positives or false negatives survive.
 - The gate's audit step is AST-only; it does not pass `--typed`. Type-aware
   checks are opt-in: when `--typed` cannot load packages, it reports
   `typed_error` (blocking, exit 2) and still returns the AST findings, so a

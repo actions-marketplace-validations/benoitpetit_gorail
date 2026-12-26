@@ -117,7 +117,7 @@ func TestWaiverPathBoundary(t *testing.T) {
 	write(t, dir, "ab/y.go", "package ab\n\nfunc {\n")
 	write(t, dir, ".gorail/project.json", `{"waivers":[{"rule":"PARSE_ERROR","path":"a","reason":"fixture"}]}`)
 	rep := mustRun(t, Options{CWD: dir})
-	// Un waiver sur "a" ne doit pas couvrir "ab/".
+	// A waiver for "a" must not cover "ab/".
 	if rep.Waived != 1 || !rep.Blocking {
 		t.Fatalf("waiver must only cover a/, got %+v", rep)
 	}
@@ -189,7 +189,7 @@ func TestGeneratedAndTestFiles(t *testing.T) {
 	if len(rep.Findings) != 0 {
 		t.Fatalf("want no findings, got %+v", rep.Findings)
 	}
-	if rep.Files != 1 { // generated n'est pas compté, _test.go oui
+	if rep.Files != 1 { // generated files are not counted, but _test.go files are
 		t.Fatalf("want 1 scanned file, got %d", rep.Files)
 	}
 }

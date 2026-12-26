@@ -61,9 +61,55 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Checksums
+      - name: Manifest and checksums
         working-directory: dist
-        run: sha256sum gorail-* > checksums.txt
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          expected_assets = {
+              "gorail-linux-amd64",
+              "gorail-linux-arm64",
+              "gorail-darwin-amd64",
+              "gorail-darwin-arm64",
+              "gorail-windows-amd64.exe",
+          }
+          paths = [path for path in sorted(Path(".").glob("gorail-*")) if path.is_file()]
+          actual_assets = {path.name for path in paths}
+          if actual_assets != expected_assets:
+              missing = sorted(expected_assets - actual_assets)
+              unexpected = sorted(actual_assets - expected_assets)
+              raise SystemExit(f"release asset set mismatch: missing={missing}, unexpected={unexpected}")
+
+          assets = []
+          for path in paths:
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              assets.append({
+                  "name": path.name,
+                  "url": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/{path.name}",
+                  "size": path.stat().st_size,
+                  "sha256": digest,
+              })
+          if not assets:
+              raise SystemExit("no release binaries found")
+
+          manifest = {
+              "schema": 1,
+              "version": tag.removeprefix("v"),
+              "tag": tag,
+              "commit": os.environ["GITHUB_SHA"],
+              "module": "github.com/benoitpetit/gorail/cmd/gorail",
+              "assets": assets,
+          }
+          Path("release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+          python3 -m json.tool release.json >/dev/null
+          sha256sum gorail-* release.json > checksums.txt
+          sha256sum -c checksums.txt
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

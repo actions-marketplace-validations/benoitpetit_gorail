@@ -1,4 +1,4 @@
-# gorail — agent conventions
+# gorail: agent conventions
 
 - Go 1.24, stdlib only in the root module. The typed audit uses `go list -export` + `go/types`, no third-party dependency. No new dependency without a design decision.
 - Test first: every behavior change starts with a failing test, watched failing, then made to pass.

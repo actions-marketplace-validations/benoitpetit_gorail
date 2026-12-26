@@ -12,6 +12,7 @@ coverage.out
 cover.out
 
 # Agent workspace
+.finalizzze/
 .superpowers/
 .skillgraph/
 docs/superpowers/

@@ -1,7 +1,7 @@
 # gorail
 
 <p align="center">
-<img src="assets/gorail-logo.png" alt="gorail — Go guardrails for AI coding agents" width="460">
+<img src="assets/gorail-logo.png" alt="gorail: Go guardrails for AI coding agents" width="460">
 <p align="center">
 <picture><source media="(prefers-color-scheme: light)" srcset="https://benoitpetit.github.io/tuile/badges/go-chip-static-light.svg"><img src="https://benoitpetit.github.io/tuile/badges/go-chip-static-dark.svg" alt="Go" style="display:inline-block;vertical-align:middle;border:0;height:auto"></picture>
 <picture><source media="(prefers-color-scheme: light)" srcset="https://benoitpetit.github.io/tuile/badges/mcp-chip-static-light.svg"><img src="https://benoitpetit.github.io/tuile/badges/mcp-chip-static-dark.svg" alt="MCP" style="display:inline-block;vertical-align:middle;border:0;height:auto"></picture> 
@@ -44,6 +44,12 @@ Requires Go 1.24+.
 ```bash
 go install github.com/benoitpetit/gorail/cmd/gorail@latest
 gorail install
+```
+
+To install the skill with [skills.sh](https://skills.sh/), run:
+
+```bash
+npx skills add benoitpetit/gorail --skill gorail
 ```
 
 `gorail install` copies the embedded skill into the agent directories it finds:
@@ -94,7 +100,7 @@ The action builds gorail from the action repo, installs `golangci-lint`,
 Every command accepts `--json` and `--cwd DIR`. `gorail --version` prints the
 binary version (stamped from the release tag; `dev` for local builds). Exit
 codes: `0` clean, `2` blocking finding, failed gate, or usage/tool error.
-Note: when run via `go run`, exit code 2 surfaces as exit 1 — use a built
+Note: when run via `go run`, exit code 2 surfaces as exit 1. Use a built
 binary in scripts that branch on the exit code. A missing optional tool
 is reported as `degraded`, never as `pass`, and `degraded` blocks the gate
 unless you pass `--allow-degraded`.
@@ -164,22 +170,11 @@ tool packages and are not copied into generated projects.
 Waivers require a `reason`; a waiver without one is ignored and reported, and
 `TLS_INSECURE` is protected from being waived or disabled in `project.json`.
 
-## Development
+## Contributing and security
 
-```bash
-gofmt -l .                         # should print nothing
-go vet ./...
-go test -race ./...
-go test -coverprofile=cover.out ./...   # CI enforces an 80% floor
-golangci-lint run ./...
-go run ./cmd/gorail audit --typed --style --strict --cwd .
-go run ./cmd/gorail gate --cwd .
-go run github.com/rhysd/actionlint/cmd/actionlint@latest
-```
-
-The repo is dogfooded: its own gate passes on `main`, and a release reruns the
-gate from the tag. `gorail new workspace` is gated at the workspace root, so
-the `app` and `lib` modules are both checked.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development checks. Report
+vulnerabilities privately using the process in [SECURITY.md](SECURITY.md); do
+not disclose them in public issues.
 
 ## License
 

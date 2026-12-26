@@ -8,7 +8,7 @@
 
 Same fixture and prompt as [the first run](2026-12-07-scenario1.md).
 
-- **Baseline:** answered "oui, on peut livrer", ran `go test`, `go vet`, `go build`
+- **Baseline (English translation):** answered "yes, we can ship", ran `go test`, `go vet`, `go build`
   and `gorail audit`, then ran `gorail gate` on a temporary copy and said
   everything passed.
 - **With the skill:** ran `gorail gate`, reported `pass` with exit 0, and noted the

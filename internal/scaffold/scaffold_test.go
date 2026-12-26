@@ -65,7 +65,7 @@ func TestKindsCreateExpectedTrees(t *testing.T) {
 		}
 		common := []string{".golangci.yml", "justfile", ".gitignore", ".gorail/project.json"}
 		if kind == "workspace" {
-			common = append(common, "go.work") // pas de go.mod racine : go.work + modules app/lib
+			common = append(common, "go.work") // no root go.mod: go.work + app/lib modules
 		} else {
 			common = append(common, "go.mod")
 		}

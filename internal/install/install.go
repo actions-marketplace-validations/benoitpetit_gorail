@@ -71,7 +71,7 @@ func Agents() ([]Agent, error) {
 func Run(opts Options) ([]Result, error) {
 	if opts.Project != "" {
 		dst := filepath.Join(opts.Project, ".agents", "skills", skills.Root)
-		return []Result{copyTo("project", dst, opts.Force)}, nil
+		return []Result{copyTo("project", opts.Project, dst, opts.Force)}, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -90,7 +90,7 @@ func Run(opts Options) ([]Result, error) {
 		if !opts.All && len(wanted) == 0 && statErr != nil {
 			continue
 		}
-		res = append(res, copyTo(a.name, filepath.Join(home, filepath.FromSlash(a.skillsDir), skills.Root), opts.Force))
+		res = append(res, copyTo(a.name, home, filepath.Join(home, filepath.FromSlash(a.skillsDir), skills.Root), opts.Force))
 	}
 	if len(res) == 0 {
 		return nil, fmt.Errorf("no matching agent found; use --target NAME, --all or --project DIR")
@@ -119,9 +119,59 @@ func targetSet(names []string) (map[string]bool, error) {
 	return set, nil
 }
 
-func copyTo(name, dst string, force bool) Result {
+func symlinkedParent(root, dst string) (bool, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return false, err
+	}
+	dstAbs, err := filepath.Abs(dst)
+	if err != nil {
+		return false, err
+	}
+	rel, err := filepath.Rel(rootAbs, dstAbs)
+	if err != nil {
+		return false, err
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false, fmt.Errorf("skill destination %q is outside install root %q", dst, root)
+	}
+	parts := strings.Split(rel, string(os.PathSeparator))
+	current := rootAbs
+	for _, part := range parts[:len(parts)-1] {
+		current = filepath.Join(current, part)
+		fi, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func copyTo(name, root, dst string, force bool) Result {
 	r := Result{Agent: name, Path: dst}
+	if symlink, err := symlinkedParent(root, dst); err != nil {
+		r.Error = err.Error()
+		return r
+	} else if symlink {
+		r.Error = "refusing to install through symlinked skill parent"
+		return r
+	}
 	if !force {
+		fi, err := os.Lstat(dst)
+		if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			r.Error = "refusing to install into symlinked skill directory"
+			return r
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			r.Error = err.Error()
+			return r
+		}
 		exists, err := existsIn(dst)
 		if err != nil {
 			r.Error = err.Error()

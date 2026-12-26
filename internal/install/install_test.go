@@ -27,6 +27,9 @@ func TestInstallDetectedTargets(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(r.Path, "SKILL.md")); err != nil {
 			t.Errorf("%s: %v", r.Agent, err)
 		}
+		if _, err := os.Stat(filepath.Join(r.Path, "index.md")); err != nil {
+			t.Errorf("%s: embedded index missing: %v", r.Agent, err)
+		}
 	}
 }
 
@@ -199,5 +202,47 @@ func TestInstallRefusesSymlinkedSkillDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outside, "SKILL.md")); !os.IsNotExist(err) {
 		t.Fatalf("nothing must be written through the symlink, stat err = %v", err)
+	}
+}
+
+func TestInstallRefusesEmptySymlinkedSkillDirWithoutForce(t *testing.T) {
+	proj := t.TempDir()
+	outside := t.TempDir()
+	dst := filepath.Join(proj, ".agents", "skills", "gorail")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, dst); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Run(Options{Project: proj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].OK || !strings.Contains(res[0].Error, "symlink") {
+		t.Fatalf("want symlink refusal, got %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("nothing must be written through the symlink, stat err = %v", err)
+	}
+}
+
+func TestInstallRefusesSymlinkedSkillParents(t *testing.T) {
+	proj := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(proj, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Run(Options{Project: proj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 1 || res[0].OK || !strings.Contains(res[0].Error, "symlink") {
+		t.Fatalf("want symlink refusal, got %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "skills", "gorail", "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("nothing must be written through a parent symlink, stat err = %v", err)
 	}
 }
